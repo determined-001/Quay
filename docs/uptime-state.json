@@ -3,7 +3,7 @@
     "api": {
       "consecutiveFailures": 1,
       "lastStatus": "down",
-      "lastCheckedAt": "2026-11-28T12:52:00.391Z",
+      "lastCheckedAt": "2026-11-28T20:40:22.342Z",
       "today": {
         "date": "2026-11-28",
         "up": 0,
@@ -126,7 +126,7 @@
     "web": {
       "consecutiveFailures": 0,
       "lastStatus": "up",
-      "lastCheckedAt": "2026-11-28T12:52:00.569Z",
+      "lastCheckedAt": "2026-11-28T20:40:22.442Z",
       "today": {
         "date": "2026-11-28",
         "up": 1,
@@ -367,7 +367,7 @@
     "mainnet-api": {
       "consecutiveFailures": 1,
       "lastStatus": "down",
-      "lastCheckedAt": "2026-11-28T12:52:15.569Z",
+      "lastCheckedAt": "2026-11-28T20:40:37.445Z",
       "today": {
         "date": "2026-11-28",
         "up": 0,
