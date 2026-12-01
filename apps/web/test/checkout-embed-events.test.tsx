@@ -6,11 +6,20 @@ import type { LinkWithRequest, PaymentLink } from "../lib/api";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
-// Mock WalletPayButton and qrcode.react
-vi.mock("../app/components/WalletPayButton", () => ({ default: () => null }));
+// Mock the wallet button (loaded through next/dynamic) and qrcode.react. The
+// stand-in records the switch the checkout hands the real button (issue 5.49).
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_ENABLE_WALLET_PAY = "true";
+});
+vi.mock("next/dynamic", () => ({
+  default: () => (props: { linkAssetOnly?: boolean }) => (
+    <div data-testid="wallet-pay" data-link-asset-only={String(props.linkAssetOnly ?? false)} />
+  ),
+}));
 vi.mock("qrcode.react", () => ({ QRCodeSVG: () => <svg data-testid="qr" /> }));
 
 import CheckoutClient from "../app/components/CheckoutClient";
+import PayPage from "../app/pay/[id]/page";
 import { api } from "../lib/api";
 
 function makeInitial(
@@ -305,139 +314,43 @@ describe("CheckoutClient embed postMessage events (issue 7.22)", () => {
     expect(parentPostMessageSpy).not.toHaveBeenCalled();
   });
 
-  // ---------------------------------------------------------------------------
-  // Embed asset choice & payWith option (issue 5.49)
-  // ---------------------------------------------------------------------------
+  describe("payWith (issue 5.49)", () => {
+    const walletPay = () => container.querySelector('[data-testid="wallet-pay"]')!;
 
-  describe("Asset choice in embed (issue 5.49)", () => {
-    const mockPayOptions = [
-      {
-        asset: { code: "XLM", issuer: null },
-        estimatedAmount: "24.12",
-        maxAmount: "24.36",
-        expiresAt: Date.now() + 30_000,
-      },
-    ];
-
-    it("hides the choice in embed when payWith='link-asset'", async () => {
-      const initial = makeInitial("active");
-
+    it.each([
+      ["any", "active"],
+      ["link-asset", "active"],
+      ["link-asset", "underpaid"],
+    ] as const)("passes payWith=%s to the wallet button on a %s link", async (payWith, status) => {
+      getLinkSpy.mockResolvedValue(makeInitial(status));
       await act(async () => {
-        root!.render(
-          <CheckoutClient
-            initial={initial}
-            embed={true}
-            payWith="link-asset"
-            payOptions={mockPayOptions}
-          />,
-        );
+        root!.render(<CheckoutClient initial={makeInitial(status)} embed payWith={payWith} />);
       });
 
-      // The choice fieldset must not be present
-      expect(container.querySelector('[data-testid="pay-choice"]')).toBeNull();
-
-      // The pay button must remain present
-      const payButton = container.querySelector("a.btn--primary");
-      expect(payButton).not.toBeNull();
-      expect(payButton?.textContent?.trim()).toBe("Open in wallet");
+      expect(walletPay().getAttribute("data-link-asset-only")).toBe(String(payWith === "link-asset"));
     });
 
-    it("hides the choice in embed when URL query parameter pay=link-asset is present", async () => {
-      const initial = makeInitial("active");
-
-      // Simulate URL search param ?pay=link-asset
-      const origLocation = window.location;
-      Object.defineProperty(window, "location", {
-        value: {
-          ...origLocation,
-          search: "?pay=link-asset",
-        },
-        writable: true,
-        configurable: true,
+    it.each([
+      [undefined, "any"],
+      ["link-asset", "link-asset"],
+      ["something-else", "any"],
+    ])("the pay page reads ?pay=%s as %s", async (pay, expected) => {
+      getLinkSpy.mockResolvedValue(makeInitial());
+      const tree = await PayPage({
+        params: Promise.resolve({ id: "lnk_embed_test" }),
+        searchParams: Promise.resolve({ embed: "true", pay }),
       });
 
-      try {
-        await act(async () => {
-          root!.render(
-            <CheckoutClient
-              initial={initial}
-              embed={true}
-              payOptions={mockPayOptions}
-            />,
-          );
-        });
-
-        expect(container.querySelector('[data-testid="pay-choice"]')).toBeNull();
-        expect(container.querySelector("a.btn--primary")).not.toBeNull();
-      } finally {
-        Object.defineProperty(window, "location", {
-          value: origLocation,
-          writable: true,
-          configurable: true,
-        });
-      }
-    });
-
-    it("shows the choice and keeps the pay button visible in default embed at 440x680", async () => {
-      const initial = makeInitial("active");
-
-      await act(async () => {
-        root!.render(
-          <CheckoutClient
-            initial={initial}
-            embed={true}
-            payOptions={mockPayOptions}
-          />,
-        );
-      });
-
-      // Root checkout container has the embed class
-      const checkoutEl = container.querySelector(".checkout--embed");
-      expect(checkoutEl).not.toBeNull();
-
-      // Asset choice is rendered with fieldset & legend
-      const choice = container.querySelector('[data-testid="pay-choice"]');
-      expect(choice).not.toBeNull();
-      expect(choice?.querySelector("legend")?.textContent).toBe("Pay with");
-
-      // Radio inputs for both the link asset (USDC) and the alternative option (XLM)
-      const radioInputs = choice?.querySelectorAll('input[type="radio"]') as NodeListOf<HTMLInputElement>;
-      expect(radioInputs.length).toBe(2);
-      expect(radioInputs[0]?.value).toBe("USDC");
-      expect(radioInputs[1]?.value).toBe("XLM");
-      expect(radioInputs[0]?.checked).toBe(true);
-
-      // Compact countdown with no wrap
-      const countdown = choice?.querySelector(".pay-choice__countdown");
-      expect(countdown).not.toBeNull();
-      expect(countdown?.textContent).toContain("s left");
-
-      // Pay button stays visible and rendered in DOM after choice
-      const payButton = container.querySelector("a.btn--primary");
-      expect(payButton).not.toBeNull();
-      expect(payButton?.textContent?.trim()).toBe("Open in wallet");
-
-      // DOM check: pay button is a child of the checkout--embed element and follows the choice
-      expect(checkoutEl?.contains(payButton!)).toBe(true);
-      expect(choice?.compareDocumentPosition(payButton!)! & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    });
-
-    it("shows the choice when payWith is explicitly 'any'", async () => {
-      const initial = makeInitial("active");
-
-      await act(async () => {
-        root!.render(
-          <CheckoutClient
-            initial={initial}
-            embed={true}
-            payWith="any"
-            payOptions={mockPayOptions}
-          />,
-        );
-      });
-
-      expect(container.querySelector('[data-testid="pay-choice"]')).not.toBeNull();
-      expect(container.querySelector("a.btn--primary")).not.toBeNull();
+      let found: unknown;
+      const walk = (node: unknown) => {
+        if (Array.isArray(node)) return node.forEach(walk);
+        const element = node as { type?: unknown; props?: Record<string, unknown> } | null;
+        if (!element?.props) return;
+        if (element.type === CheckoutClient) found = element.props.payWith;
+        walk(element.props.children);
+      };
+      walk(tree);
+      expect(found).toBe(expected);
     });
   });
 });

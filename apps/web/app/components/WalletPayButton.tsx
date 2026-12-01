@@ -61,6 +61,8 @@ export interface PaymentBuildContext {
 interface Props {
   initial: LinkWithRequest;
   disabled?: boolean;
+  /** The merchant asked for no asset choice (issue 5.49). */
+  linkAssetOnly?: boolean;
   onSubmitted: (txHash: string) => void;
   /** Overridable so tests (and 5.48) can own transaction construction. */
   buildTransaction?: (context: PaymentBuildContext) => Promise<string>;
@@ -83,7 +85,13 @@ interface ChoiceState {
  * CheckoutClient; its Stellar SDK and Wallets Kit dependencies are loaded only
  * after the buyer chooses this path.
  */
-export default function WalletPayButton({ initial, disabled = false, onSubmitted, buildTransaction }: Props) {
+export default function WalletPayButton({
+  initial,
+  disabled = false,
+  linkAssetOnly = false,
+  onSubmitted,
+  buildTransaction,
+}: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<WalletPaymentErrorCode | null>(null);
   const [choice, setChoice] = useState<ChoiceState | null>(null);
@@ -152,7 +160,7 @@ export default function WalletPayButton({ initial, disabled = false, onSubmitted
       // Issue 5.47: when the link allows paying in other assets, offer the
       // choice BEFORE anything is built or signed. No options (or the flag off)
       // keeps the existing one-press payment untouched.
-      const pathPayments = current.pay?.pathPayments ?? initial.pay?.pathPayments;
+      const pathPayments = !linkAssetOnly && (current.pay?.pathPayments ?? initial.pay?.pathPayments);
       if (pathPayments) {
         // A quote endpoint hiccup must not stop the buyer paying the link
         // asset, so a failure degrades to "no other options".
@@ -175,7 +183,7 @@ export default function WalletPayButton({ initial, disabled = false, onSubmitted
     } finally {
       setBusy(false);
     }
-  }, [choice, initial, readPayableLink, submit]);
+  }, [choice, initial, linkAssetOnly, readPayableLink, submit]);
 
   /**
    * The active quote aged out. Re-price, and keep the buyer's asset when it is

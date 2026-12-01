@@ -50,7 +50,7 @@ export default async function PayPage({
         </header>
       )}
       <div className={isEmbed ? "panel panel--embed" : "panel"}>
-        <CheckoutClient initial={data} embed={isEmbed} payWith={pay} />
+        <CheckoutClient initial={data} embed={isEmbed} payWith={pay === "link-asset" ? "link-asset" : "any"} />
       </div>
     </main>
   );
