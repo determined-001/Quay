@@ -13,7 +13,14 @@ const apiMock = vi.hoisted(() => ({
   submitPayment: vi.fn(),
   getPayOptions: vi.fn(),
 }));
-const sdk = vi.hoisted(() => ({ loadAccount: vi.fn(), memos: [] as string[] }));
+/** What the mock SDK was asked to build: one entry per `TransactionBuilder`. */
+interface BuiltTransaction {
+  options: { timebounds?: { minTime: number; maxTime: number } };
+  operations: Record<string, unknown>[];
+  /** The argument of `setTimeout`, or null when it was not called. */
+  timeout: number | null;
+}
+const sdk = vi.hoisted(() => ({ loadAccount: vi.fn(), memos: [] as string[], built: [] as BuiltTransaction[] }));
 
 vi.mock("../lib/wallet", () => ({
   NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",
@@ -30,14 +37,21 @@ vi.mock("../lib/api", async (importOriginal) => {
 // Only the late path (after the link is confirmed payable) reaches the SDK.
 vi.mock("@stellar/stellar-sdk", () => {
   class Builder {
-    addOperation() {
+    private readonly record: BuiltTransaction;
+    constructor(_source: unknown, options: BuiltTransaction["options"]) {
+      this.record = { options, operations: [], timeout: null };
+      sdk.built.push(this.record);
+    }
+    addOperation(operation: Record<string, unknown>) {
+      this.record.operations.push(operation);
       return this;
     }
     addMemo(memo: string) {
       sdk.memos.push(memo);
       return this;
     }
-    setTimeout() {
+    setTimeout(seconds: number) {
+      this.record.timeout = seconds;
       return this;
     }
     build() {
@@ -47,17 +61,29 @@ vi.mock("@stellar/stellar-sdk", () => {
   return {
     Horizon: { Server: class { loadAccount = sdk.loadAccount; } },
     Account: class {},
-    Asset: Object.assign(class {}, { native: () => ({}) }),
+    Asset: Object.assign(
+      class {
+        constructor(
+          readonly code: string,
+          readonly issuer: string,
+        ) {}
+      },
+      { native: () => ({ native: true }) },
+    ),
     Memo: { text: (m: string) => m },
-    Operation: { payment: (o: unknown) => o },
+    Operation: {
+      payment: (o: object) => ({ kind: "payment", ...o }),
+      pathPaymentStrictReceive: (o: object) => ({ kind: "path", ...o }),
+    },
     TransactionBuilder: Builder,
   };
 });
 
-import WalletPayButton, { type PaymentBuildContext } from "../app/components/WalletPayButton";
+import WalletPayButton, { buildPaymentXdr, type PaymentBuildContext } from "../app/components/WalletPayButton";
 import { countdownMilestone, formatPayOption, sameAsset } from "../app/components/PayWithChoice";
 import {
   CheckoutError,
+  setServerSkewForTest,
   type LinkWithRequest,
   type PayOption,
   type PayOptions,
@@ -142,6 +168,7 @@ describe("WalletPayButton", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     sdk.memos.length = 0;
+    sdk.built.length = 0;
     wallet.connectWallet.mockResolvedValue("GBUYER");
     wallet.getWalletNetwork.mockResolvedValue({ network: "TESTNET", networkPassphrase: PASSPHRASE });
     wallet.signTransaction.mockResolvedValue("SIGNED_XDR");
@@ -487,16 +514,176 @@ describe("WalletPayButton", () => {
       expect(context.initial.link.paidAmount).toBe("4");
     });
 
-    it("says plainly that a chosen asset cannot be paid yet, until 5.48 lands", async () => {
+    it("pays with the chosen asset: one strict-receive path payment, expiring with the quote", async () => {
       apiMock.getLink.mockResolvedValue(link({}, ENABLED));
+      const chosen = payOption();
+      apiMock.getPayOptions.mockResolvedValue(payOptions([chosen]));
       await mount();
       await pay();
       await act(async () => radios()[1]!.click());
       await pay();
 
-      expect(alertText()).toBe("Paying in XLM isn't available yet. Choose USDC to pay now.");
-      expect(wallet.signTransaction).not.toHaveBeenCalled();
+      expect(sdk.built).toHaveLength(1);
+      const tx = sdk.built[0]!;
+      expect(tx.operations).toEqual([
+        {
+          kind: "path",
+          sendAsset: { native: true },
+          sendMax: "24.3646913",
+          destination: "GSELLER",
+          destAsset: { code: "USDC", issuer: ISSUER },
+          destAmount: "10",
+          path: [],
+        },
+      ]);
+      expect(tx.options.timebounds).toEqual({ minTime: 0, maxTime: Math.floor(chosen.expiresAt / 1000) });
+      expect(tx.timeout).toBeNull();
+      expect(sdk.memos).toEqual(["ref_1"]);
+      expect(wallet.signTransaction).toHaveBeenCalledWith("UNSIGNED_XDR", "GBUYER");
+      expect(onSubmitted).toHaveBeenCalledWith("tx_abc");
+      expect(alertText()).toBeNull();
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+//  The default builder with another asset (issue 5.48). What the transaction
+//  contains is read back from real XDR in `payment-transaction.test.ts`; here
+//  the SDK is the mock above, which records what the builder asked it to build.
+// ---------------------------------------------------------------------------
+
+describe("buildPaymentXdr: paying with another asset", () => {
+  const NOW = 1_763_560_000_000;
+  const XLM = { code: "XLM", issuer: null };
+  const EURC = { code: "EURC", issuer: "GEURCISSUER" };
+  const option = (over: Partial<PayOption> = {}): PayOption =>
+    payOption({ quotedAt: NOW, expiresAt: NOW + 30_000, ...over });
+  const build = (chosen: PayOption | null, initial: LinkWithRequest = link()) =>
+    buildPaymentXdr({ address: "GBUYER", initial, payOption: chosen });
+  const built = () => {
+    expect(sdk.built).toHaveLength(1);
+    return sdk.built[0]!;
+  };
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    sdk.memos.length = 0;
+    sdk.built.length = 0;
+    apiMock.getPayOptions.mockResolvedValue(payOptions([]));
+    // A buyer who holds XLM and has no USDC trustline at all.
+    sdk.loadAccount.mockResolvedValue({ sequence: "100", balances: [{ asset_type: "native", balance: "50.0000000" }] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("delivers only what an underpaid link still owes", async () => {
+    await build(option({ sendMax: "14" }), link({ status: "underpaid", paidAmount: "4.25" }));
+    expect(built().operations[0]).toMatchObject({ kind: "path", destAmount: "5.75", sendMax: "14" });
+  });
+
+  it("passes the option's path and source asset through, and keeps the memo", async () => {
+    await build(option({ sourceAsset: XLM, path: [EURC] }));
+    expect(built().operations[0]).toMatchObject({ kind: "path", path: [{ code: "EURC", issuer: "GEURCISSUER" }] });
+    expect(sdk.memos).toEqual(["ref_1"]);
+  });
+
+  it("checks the balance of the asset the buyer pays with, not of the link's asset", async () => {
+    // 50 XLM, no USDC trustline: fine for a path payment from XLM.
+    await expect(build(option())).resolves.toBe("UNSIGNED_XDR");
+  });
+
+  it("refuses a wallet that holds less than sendMax, with the reserve and the fee counted", async () => {
+    // 25 XLM covers 24.36 on its own, but not with the 1 XLM reserve and the fee.
+    sdk.loadAccount.mockResolvedValue({ sequence: "100", balances: [{ asset_type: "native", balance: "25.0000000" }] });
+    await expect(build(option())).rejects.toMatchObject({ code: "insufficient_balance" });
+    expect(sdk.built).toEqual([]);
+
+    // To the stroop: enough for sendMax + 1 XLM reserve + fee, and one stroop less is not.
+    sdk.loadAccount.mockResolvedValue({ sequence: "100", balances: [{ asset_type: "native", balance: "25.3647012" }] });
+    await expect(build(option())).rejects.toMatchObject({ code: "insufficient_balance" });
+    sdk.loadAccount.mockResolvedValue({ sequence: "100", balances: [{ asset_type: "native", balance: "25.3647013" }] });
+    await expect(build(option())).resolves.toBe("UNSIGNED_XDR");
+  });
+
+  it("refuses a wallet that does not hold the issued asset it would pay with", async () => {
+    await expect(build(option({ sourceAsset: EURC, sendMax: "9.3" }))).rejects.toMatchObject({
+      code: "missing_trustline",
+    });
+  });
+
+  it("asks for a fresh quote when the chosen one has under ten seconds left, and builds from it", async () => {
+    const fresh = option({ sourceAmount: "24", sendMax: "24.24", path: [EURC], expiresAt: NOW + 30_000 });
+    apiMock.getPayOptions.mockResolvedValue(payOptions([option({ sourceAsset: EURC }), fresh]));
+
+    await build(option({ expiresAt: NOW + 9_999 }));
+
+    expect(apiMock.getPayOptions).toHaveBeenCalledWith("lnk_1", "GBUYER");
+    const tx = built();
+    expect(tx.operations[0]).toMatchObject({ kind: "path", sendMax: "24.24", path: [{ code: "EURC", issuer: "GEURCISSUER" }] });
+    expect(tx.options.timebounds).toEqual({ minTime: 0, maxTime: (NOW + 30_000) / 1000 });
+  });
+
+  it("counts the time left on the server's clock, not the buyer's", async () => {
+    // The buyer's clock is a minute slow: a quote that looks 30 seconds from
+    // its expiry there ran out half a minute ago where it will be checked.
+    setServerSkewForTest(60_000);
+    try {
+      apiMock.getPayOptions.mockResolvedValue(payOptions([option({ sendMax: "24.3", expiresAt: NOW + 90_000 })]));
+      await build(option({ expiresAt: NOW + 30_000 }));
+      expect(apiMock.getPayOptions).toHaveBeenCalledTimes(1);
+      expect(built().options.timebounds?.maxTime).toBe((NOW + 90_000) / 1000);
+    } finally {
+      setServerSkewForTest(0);
+    }
+  });
+
+  it("keeps a quote with exactly ten seconds left", async () => {
+    await build(option({ expiresAt: NOW + 10_000 }));
+    expect(apiMock.getPayOptions).not.toHaveBeenCalled();
+    expect(built().options.timebounds?.maxTime).toBe((NOW + 10_000) / 1000);
+  });
+
+  it("builds nothing when the fresh quote would cost more than the buyer was shown", async () => {
+    apiMock.getPayOptions.mockResolvedValue(payOptions([option({ sendMax: "24.3646914" })]));
+    await expect(build(option({ expiresAt: NOW + 2_000 }))).rejects.toMatchObject({ code: "quote_changed" });
+    expect(sdk.built).toEqual([]);
+  });
+
+  it("builds nothing when the asset is no longer offered", async () => {
+    apiMock.getPayOptions.mockResolvedValue(payOptions([option({ sourceAsset: EURC })]));
+    await expect(build(option({ expiresAt: NOW - 1 }))).rejects.toMatchObject({ code: "quote_changed" });
+    expect(sdk.built).toEqual([]);
+  });
+
+  it("does not guess when the fresh quote cannot be had", async () => {
+    apiMock.getPayOptions.mockRejectedValue(new CheckoutError("server_error", 503, "horizon_unavailable"));
+    await expect(build(option({ expiresAt: NOW + 1_000 }))).rejects.toBeInstanceOf(CheckoutError);
+    expect(sdk.built).toEqual([]);
+  });
+
+  it("does not mistake an issued asset for the link asset by its code alone", async () => {
+    // The wallet holds the link's USDC, not another issuer's. A USDC from
+    // another issuer is another asset, so this is a path payment and is refused
+    // for the missing trustline, not built as a plain payment.
+    sdk.loadAccount.mockResolvedValue(fundedAccount);
+    await expect(
+      build(option({ sourceAsset: { code: "USDC", issuer: "GOTHERISSUER" }, sendMax: "10.05" })),
+    ).rejects.toMatchObject({ code: "missing_trustline" });
+    expect(sdk.built).toEqual([]);
+  });
+
+  it("pays with a plain payment when the chosen option is the link's own asset", async () => {
+    sdk.loadAccount.mockResolvedValue(fundedAccount);
+    await build(option({ sourceAsset: { code: "USDC", issuer: ISSUER }, sourceAmount: "10", sendMax: "10", expiresAt: NOW + 1 }));
+    const tx = built();
+    expect(tx.operations).toEqual([{ kind: "payment", destination: "GSELLER", asset: { code: "USDC", issuer: ISSUER }, amount: "10" }]);
+    expect(tx.options.timebounds).toBeUndefined();
+    expect(tx.timeout).toBe(300);
+    // Nothing is quoted for a plain payment, so its expiry does not matter.
+    expect(apiMock.getPayOptions).not.toHaveBeenCalled();
   });
 });
 

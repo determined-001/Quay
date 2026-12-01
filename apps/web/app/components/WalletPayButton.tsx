@@ -5,11 +5,13 @@ import { fromStroops, toStroops } from "@checkout/core";
 import {
   api,
   CheckoutError,
+  serverNow,
   type LinkWithRequest,
   type PayOption,
   type PayOptions,
 } from "../../lib/api";
 import { checkPaymentPreflight } from "../../lib/payment-preflight";
+import { buildPaymentTransaction, isPathOption, sameAsset as sameAssetRef } from "../../lib/payment-transaction";
 import {
   connectWallet,
   getWalletNetwork,
@@ -25,6 +27,13 @@ const HORIZON_URL =
     : "https://horizon-testnet.stellar.org");
 const BASE_FEE_STROOPS = 100n;
 
+/**
+ * A quote with less than this left is replaced before it is built into a
+ * transaction (issue 5.48): the transaction expires with its quote, and the
+ * buyer still has to read the wallet prompt and sign.
+ */
+const MIN_QUOTE_LEFT_MS = 10_000;
+
 type WalletPaymentErrorCode =
   | "user_rejected"
   | "insufficient_balance"
@@ -32,8 +41,8 @@ type WalletPaymentErrorCode =
   | "price_moved"
   | "no_path"
   | "wrong_network"
-  /** Chosen a foreign asset, but 5.48 has not built that transaction yet. */
-  | "path_payment_unavailable"
+  /** The chosen quote went stale and its replacement costs more, or is gone. */
+  | "quote_changed"
   | "unavailable";
 
 class WalletPaymentError extends Error {
@@ -47,8 +56,8 @@ class WalletPaymentError extends Error {
  * Everything the transaction builder needs (issue 5.47).
  *
  * `payOption` is the buyer's choice: null means "the link asset", and a
- * non-null option is the asset — with its quote — that issue 5.48 turns into a
- * path-payment operation. 5.47 only chooses; building the path payment is 5.48.
+ * non-null option is the asset — with its quote — that `buildPaymentXdr` turns
+ * into a strict-receive path payment (issue 5.48).
  */
 export interface PaymentBuildContext {
   address: string;
@@ -62,7 +71,7 @@ interface Props {
   /** The merchant asked for no asset choice (issue 5.49). */
   linkAssetOnly?: boolean;
   onSubmitted: (txHash: string) => void;
-  /** Overridable so tests (and 5.48) can own transaction construction. */
+  /** Overridable so tests can own transaction construction. */
   buildTransaction?: (context: PaymentBuildContext) => Promise<string>;
 }
 
@@ -241,7 +250,7 @@ export default function WalletPayButton({
       </button>
       {error && (
         <p className="err" role="alert">
-          {walletErrorCopy(error, initial.request.asset.code, choice?.selected?.sourceAsset.code)}
+          {walletErrorCopy(error, initial.request.asset.code)}
         </p>
       )}
     </div>
@@ -256,18 +265,6 @@ export function outstandingStroops(initial: LinkWithRequest): bigint {
 }
 
 export async function buildPaymentXdr({ address, initial, payOption }: PaymentBuildContext): Promise<string> {
-  // Issue 5.48 constructs the path payment for a chosen foreign asset. Until it
-  // lands this builder can only pay the link asset, so it refuses a choice it
-  // cannot honour rather than silently charging a different asset than the one
-  // the buyer picked. The distinct code lets the UI name both assets instead of
-  // showing the generic "could not be prepared" copy.
-  if (payOption) {
-    throw new WalletPaymentError(
-      "path_payment_unavailable",
-      `Paying in ${payOption.sourceAsset.code} is not wired up yet.`,
-    );
-  }
-
   const stellar = await import("@stellar/stellar-sdk");
   const server = new stellar.Horizon.Server(HORIZON_URL);
   let account: Awaited<ReturnType<typeof server.loadAccount>>;
@@ -284,16 +281,25 @@ export async function buildPaymentXdr({ address, initial, payOption }: PaymentBu
   }
   const paymentAmount = fromStroops(outstanding);
 
+  // Paying with another asset: the quote that goes into the transaction, live.
+  const option = isPathOption(payOption, expected)
+    ? await liveOption(initial.link.id, address, payOption)
+    : null;
+
+  // The buyer has to hold what the payment takes out of their wallet. For a
+  // plain payment that is the link's asset. For a path payment it is the
+  // source asset, up to `sendMax`: the link's asset is never theirs to hold.
+  const spent = option ? option.sourceAsset : expected;
   const preflight = checkPaymentPreflight(
     account,
-    expected,
-    outstanding,
+    spent,
+    option ? toStroops(option.sendMax) : outstanding,
     { feeStroops: BASE_FEE_STROOPS },
   );
 
   if (!preflight.ok) {
     if (preflight.reason === "missing_trustline") {
-      throw new WalletPaymentError("missing_trustline", `This wallet has no ${expected.code} trustline.`);
+      throw new WalletPaymentError("missing_trustline", `This wallet has no ${spent.code} trustline.`);
     }
     throw new WalletPaymentError("insufficient_balance", preflight.message);
   }
@@ -301,23 +307,37 @@ export async function buildPaymentXdr({ address, initial, payOption }: PaymentBu
   if (!account.sequence) {
     throw new WalletPaymentError("unavailable", "The wallet account sequence could not be read.");
   }
-  const source = new stellar.Account(address, account.sequence);
-  const asset = expected.issuer === null
-    ? stellar.Asset.native()
-    : new stellar.Asset(expected.code, expected.issuer);
-  const builder = new stellar.TransactionBuilder(source, {
-    fee: String(BASE_FEE_STROOPS),
+  return buildPaymentTransaction(stellar, {
+    source: { address, sequence: account.sequence },
     networkPassphrase: NETWORK_PASSPHRASE,
-  }).addOperation(
-    stellar.Operation.payment({
-      destination: initial.request.destination,
-      asset,
-      amount: paymentAmount,
-    }),
-  );
+    feeStroops: BASE_FEE_STROOPS,
+    destination: initial.request.destination,
+    asset: expected,
+    amount: paymentAmount,
+    memo: initial.request.memo,
+    option,
+  });
+}
 
-  if (initial.request.memo) builder.addMemo(stellar.Memo.text(initial.request.memo));
-  return builder.setTimeout(300).build().toXDR();
+/**
+ * The chosen option if its quote has ten seconds or more left on the server's
+ * clock, else a fresh quote for the same asset.
+ *
+ * A fresh quote is used only when it asks for no more than the buyer was
+ * shown. If the asset is no longer offered, or would now cost more, nothing is
+ * built: the buyer chooses again, with the new figure in front of them.
+ */
+async function liveOption(linkId: string, address: string, chosen: PayOption): Promise<PayOption> {
+  if (chosen.expiresAt - serverNow() >= MIN_QUOTE_LEFT_MS) return chosen;
+  const { options } = await api.getPayOptions(linkId, address);
+  const fresh = options.find((o) => sameAssetRef(o.sourceAsset, chosen.sourceAsset));
+  if (!fresh) {
+    throw new WalletPaymentError("quote_changed", `${chosen.sourceAsset.code} can no longer pay this link.`);
+  }
+  if (toStroops(fresh.sendMax) > toStroops(chosen.sendMax)) {
+    throw new WalletPaymentError("quote_changed", "The price went up since it was shown.");
+  }
+  return fresh;
 }
 
 function walletErrorMessage(cause: unknown): string {
@@ -343,11 +363,7 @@ function apiErrorCode(error: CheckoutError): WalletPaymentErrorCode {
   }
 }
 
-function walletErrorCopy(
-  code: WalletPaymentErrorCode,
-  linkAssetCode?: string,
-  selectedAssetCode?: string,
-): string {
+function walletErrorCopy(code: WalletPaymentErrorCode, linkAssetCode?: string): string {
   switch (code) {
     case "user_rejected":
       return "The wallet request was cancelled.";
@@ -363,12 +379,8 @@ function walletErrorCopy(
         : "There is not enough market depth to pay this in the selected asset right now.";
     case "wrong_network":
       return "Your wallet is connected to the wrong Stellar network. Switch networks and try again.";
-    case "path_payment_unavailable":
-      // Honest interim copy until 5.48 lands: say plainly that this route isn't
-      // open yet and which choice still works, rather than a vague failure.
-      return selectedAssetCode && linkAssetCode
-        ? `Paying in ${selectedAssetCode} isn't available yet. Choose ${linkAssetCode} to pay now.`
-        : "Paying in the selected asset isn't available yet.";
+    case "quote_changed":
+      return "The price changed before the payment was prepared. Check the new amount and try again.";
     default:
       return "The payment could not be prepared. The QR code and wallet link are still available.";
   }

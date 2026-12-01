@@ -766,6 +766,22 @@ link, the asset and amount the buyer actually spent to deliver `paidAmount` of
 It is `null` when every payment was a plain payment (the buyer spent the asset
 shown in `asset`), including links paid before Quay recorded the buyer's side.
 
+When `REFUNDS_ENABLED` is on, the receipt also shows what the buyer got back:
+
+```json
+{
+  "refundedAmount": "4.5",
+  "refunds": [{ "amount": "4.5", "txHash": "c0ffee..." }]
+}
+```
+
+`refunds` lists only refunds that are `confirmed` on the ledger, oldest first,
+each as its `amount` (in `asset`) and the refund's `txHash`. A refund that is
+still being signed or submitted, or that failed, is not listed, and where a
+refund was sent, its memo and the seller are never part of the receipt.
+`refundedAmount` is the sum of the listed amounts (`"0"` and `[]` when nothing
+is confirmed). While refunds are off both fields are absent.
+
 ### Verifying a receipt without trusting this API
 
 Quay saying a link is `paid` is a claim about its own database. You do not have
@@ -815,7 +831,12 @@ every scope). A link that does not exist and a link that belongs to another
 seller both answer `404 not_found`.
 
 When `REFUNDS_ENABLED` is on, `GET /links` and `GET /links/:id/detail` also carry
-a `refundSummary` for links that were paid, and the detail carries `payments`.
+a `refundSummary` for links that were paid, and the detail carries `payments`
+and `refunds` (every refund of the link, oldest first, in the shape of
+[`GET /links/:id/refunds`](#get-linksidrefunds)). The detail is scoped to the
+link's own seller. `GET /r/:reference` carries `refundedAmount` and the
+confirmed `refunds` of the link, `{ amount, txHash }` each and nothing else.
+With the flag off none of these fields are present.
 
 ### Feature flag
 

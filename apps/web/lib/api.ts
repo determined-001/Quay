@@ -11,7 +11,7 @@ import type {
   WithdrawTransfer,
 } from "@checkout/core";
 
-export type { OffRampQuote, PaymentLink, PaymentRequest, PayoutFieldDescriptor };
+export type { LinkRefundSummary, OffRampQuote, PaymentLink, PaymentRequest, PayoutFieldDescriptor, Refund };
 
 export interface LinkWithRequest {
   link: PaymentLink;
@@ -104,6 +104,12 @@ export interface LinkDetail {
   payments?: RefundPayment[];
 }
 
+/** One refund on the buyer's receipt: confirmed on the ledger, and never where it was sent. */
+export interface ReceiptRefund {
+  amount: string;
+  txHash: string | null;
+}
+
 /** One recorded payment, the unit a refund is made against (issues 4.58/4.59). */
 export interface RefundPayment {
   linkId: string;
@@ -167,6 +173,10 @@ export interface PublicReceipt {
   paidAmount: string | null;
   /** What the buyer paid with for path payments (issue 5.50 / 4.66). Null for plain payments. */
   paidWith?: PaidWithItem[] | null;
+  /** Total of the confirmed refunds (issue 5.45). Absent while refunds are off. */
+  refundedAmount?: string;
+  /** The confirmed refunds, oldest first. Absent while refunds are off. */
+  refunds?: ReceiptRefund[];
   createdAt: number;
   updatedAt: number;
 }

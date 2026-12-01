@@ -295,7 +295,9 @@ describe("refund action visibility", () => {
     await renderRow(link({ paidAmount: "0" }));
     expect(text()).not.toContain("Refund");
     await renderRow(link({ refundSummary: { refundedAmount: "10", pendingAmount: "0", fullyRefunded: true } }));
-    expect(text()).not.toContain("Refund");
+    // The "Refunded" badge is shown (issue 5.45); the Refund action is not.
+    expect(text()).toContain("Refunded");
+    expect(container.querySelector('button[aria-label^="Refund payment"]')).toBeNull();
   });
 
   it("opens the refund sheet for a paid payment with money left", async () => {

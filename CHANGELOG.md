@@ -95,6 +95,11 @@ docs:check-env-docs` keeps it in step with the code.
 
 ### Added
 
+- Refund status on the link page and the receipt (issue #541), only while
+  `REFUNDS_ENABLED` is on: `GET /links/:id/detail` returns the link's `refunds`,
+  `GET /r/:reference` returns `refundedAmount` and the confirmed `refunds`
+  (`amount` and `txHash` only), and the web shows a "Refunded" or "Part refunded"
+  badge, refund events in the timeline and a "Refunded" line on the receipt.
 - A submitted refund is now confirmed from the ledger (issue #538): the API
   polls Horizon for its transaction, marks it `confirmed` when the payment
   matches the prepared destination, asset, amount and memo, and marks it

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
+import { isPositiveAmount, type LinkRefundSummary } from "@checkout/core";
 import { api, type AnchorAuthView, type PaymentLink, type PaymentLinkWithRefunds } from "../../../lib/api";
 import { shouldShowReconnectHint } from "../../../lib/anchor-session";
 import {
@@ -80,6 +81,18 @@ export function StatusBadge({ link, reconnect }: { link: PaymentLink; reconnect?
   return <span className={`badge badge--${st.tone}`}>{st.label}</span>;
 }
 
+/**
+ * The second, small badge next to the status badge: "Refunded" once every
+ * payment is refunded in full, "Part refunded" when some of the money went
+ * back (issue 5.45). Only confirmed refunds count, so nothing shows while a
+ * refund is still on its way. `humanStatus` is untouched: a refunded link is
+ * still "Paid" or "Cashed out", and says so.
+ */
+export function RefundBadge({ summary }: { summary?: LinkRefundSummary | null }) {
+  if (!summary || !isPositiveAmount(summary.refundedAmount)) return null;
+  return <span className="badge badge--idle">{summary.fullyRefunded ? "Refunded" : "Part refunded"}</span>;
+}
+
 export function PaymentRow({ link, actions }: { link: PaymentLinkWithRefunds; actions: RowActions }) {
   const { copied, onCopy, onCashOut, onPendingTransfer, onRefund, cashOutBlocked, anchorAuth, now } = actions;
   const reconnect = shouldShowReconnectHint(link, anchorAuth, {
@@ -112,6 +125,7 @@ export function PaymentRow({ link, actions }: { link: PaymentLinkWithRefunds; ac
 
       <div className="prow__status">
         <StatusBadge link={link} reconnect={reconnect} />
+        <RefundBadge summary={link.refundSummary} />
       </div>
 
       <div className="prow__actions">

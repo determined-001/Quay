@@ -457,6 +457,9 @@ export function linkRoutes(c: Container, strictRateLimit: MiddlewareHandler): Ho
       ]);
       return {
         payments: payments.map(toRefundPaymentView),
+        // Every refund of this link, oldest first (issue 5.45): the timeline
+        // reads the state each one is in now.
+        refunds: [...refunds].sort((a, b) => a.createdAt - b.createdAt),
         refundSummary: linkRefundSummary(payments, refunds),
       };
     })();
