@@ -442,6 +442,80 @@ describe("WalletPayButton", () => {
       expect(button().textContent).toBe("Pay with XLM");
     });
 
+    describe("between the choice and the signature", () => {
+      const partPaid = () => link({ status: "underpaid", paidAmount: "4" }, ENABLED);
+      const labels = () => radios().map((input) => input.closest("label")!.textContent);
+
+      async function openChoice(build = vi.fn(async (_context: PaymentBuildContext) => "UNSIGNED_XDR")) {
+        apiMock.getLink.mockResolvedValue(link({}, ENABLED));
+        await mount(link(), build);
+        await pay();
+        return build;
+      }
+
+      it("reads the link again and builds from that read", async () => {
+        const build = await openChoice();
+        const fresh = link({}, ENABLED);
+        apiMock.getLink.mockResolvedValue(fresh);
+        await pay();
+
+        expect(apiMock.getLink).toHaveBeenCalledTimes(2);
+        expect(build.mock.calls[0]![0].initial).toBe(fresh);
+      });
+
+      it("signs nothing when a part payment changed what is owed, then pays the figure shown", async () => {
+        const build = await openChoice();
+        await act(async () => radios()[1]!.click());
+        apiMock.getLink.mockResolvedValue(partPaid());
+        apiMock.getPayOptions.mockResolvedValue({ ...payOptions(), amount: "6.0000000" });
+        await pay();
+
+        expect(build).not.toHaveBeenCalled();
+        expect(wallet.signTransaction).not.toHaveBeenCalled();
+        expect(alertText()).toContain("amount still owed on this link changed");
+        expect(labels()[0]).toBe("6.0000000 USDC");
+        expect(radios()[1]!.checked).toBe(true);
+
+        await pay();
+        expect(build.mock.calls[0]![0].initial.link.paidAmount).toBe("4");
+        expect(onSubmitted).toHaveBeenCalledWith("tx_abc");
+      });
+
+      it("shows only the link asset at the new figure when it cannot be re-quoted", async () => {
+        const build = await openChoice();
+        await act(async () => radios()[1]!.click());
+        apiMock.getLink.mockResolvedValue(partPaid());
+        apiMock.getPayOptions.mockRejectedValue(new Error("down"));
+        await pay();
+
+        expect(build).not.toHaveBeenCalled();
+        expect(labels()).toEqual(["6 USDC"]);
+        expect(button().textContent).toBe("Pay with USDC");
+      });
+
+      it.each(["paid", "cancelled", "expired"] as const)("signs nothing once the link is %s", async (status) => {
+        const build = await openChoice();
+        apiMock.getLink.mockResolvedValue(link({ status }, ENABLED));
+        await pay();
+
+        expect(build).not.toHaveBeenCalled();
+        expect(wallet.signTransaction).not.toHaveBeenCalled();
+        expect(alertText()).toContain("could not be prepared");
+      });
+
+      it("signs nothing when the wallet has moved to another network", async () => {
+        const build = await openChoice();
+        wallet.getWalletNetwork.mockResolvedValue({
+          network: "PUBLIC",
+          networkPassphrase: "Public Global Stellar Network ; September 2015",
+        });
+        await pay();
+
+        expect(build).not.toHaveBeenCalled();
+        expect(alertText()).toContain("wrong Stellar network");
+      });
+    });
+
     it("says plainly that a chosen asset cannot be paid yet, until 5.48 lands", async () => {
       apiMock.getLink.mockResolvedValue(link({}, ENABLED));
       await mount();

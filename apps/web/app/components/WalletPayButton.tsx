@@ -34,6 +34,8 @@ type WalletPaymentErrorCode =
   | "wrong_network"
   /** Chosen a foreign asset, but 5.48 has not built that transaction yet. */
   | "path_payment_unavailable"
+  /** What is owed moved after the buyer was shown a figure; nothing was built. */
+  | "amount_changed"
   | "unavailable";
 
 class WalletPaymentError extends Error {
@@ -64,11 +66,13 @@ interface Props {
   buildTransaction?: (context: PaymentBuildContext) => Promise<string>;
 }
 
-/** A quote the buyer is choosing from, kept alongside the link it belongs to. */
+/**
+ * A quote the buyer is choosing from. It deliberately holds no link: the group
+ * can sit on screen while a part payment lands, so the link is read again at
+ * the press that builds the transaction.
+ */
 interface ChoiceState {
   address: string;
-  /** The link as fetched at click time, so the choice prices what is owed now. */
-  link: LinkWithRequest;
   /** The whole 4.64 response: link asset, outstanding amount and the options. */
   quote: PayOptions;
   selected: PayOption | null;
@@ -83,6 +87,20 @@ export default function WalletPayButton({ initial, disabled = false, onSubmitted
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<WalletPaymentErrorCode | null>(null);
   const [choice, setChoice] = useState<ChoiceState | null>(null);
+
+  /** The link as it stands now, refused unless it can still be paid. */
+  const readPayableLink = useCallback(async () => {
+    const walletNetwork = await getWalletNetwork().catch(() => null);
+    if (walletNetwork && walletNetwork.networkPassphrase !== NETWORK_PASSPHRASE) {
+      throw new WalletPaymentError("wrong_network", "The wallet is connected to the wrong Stellar network.");
+    }
+
+    const current = await api.getLink(initial.link.id);
+    if (current.link.status !== "active" && current.link.status !== "underpaid") {
+      throw new WalletPaymentError("unavailable", "This payment link is no longer available.");
+    }
+    return current;
+  }, [initial.link.id]);
 
   /** Build, sign and submit. Nothing here knows which asset was chosen — the
    *  builder does, and that is the whole point of the 5.47 → 5.48 seam. */
@@ -105,22 +123,31 @@ export default function WalletPayButton({ initial, disabled = false, onSubmitted
     try {
       // Already chose an asset: this press pays with it.
       if (choice) {
-        await submit(choice.address, choice.link, choice.selected);
+        const fresh = await readPayableLink();
+        const owed = owedStroops(fresh);
+        // Sign only the figure that is on screen. If the two differ, show the
+        // new one and let the buyer press again.
+        if (owed !== toStroops(choice.quote.amount)) {
+          const quote: PayOptions = (await api
+            .getPayOptions(initial.link.id, choice.address)
+            .catch(() => null)) ?? {
+            // No new quote: the old prices were for the old amount, so only
+            // the link asset can still be shown honestly.
+            linkAsset: choice.quote.linkAsset,
+            amount: fromStroops(owed > 0n ? owed : 0n),
+            options: [],
+          };
+          setChoice({ address: choice.address, quote, selected: stillOffered(quote, choice.selected) });
+          throw new WalletPaymentError("amount_changed", "The amount owed on this link changed.");
+        }
+        await submit(choice.address, fresh, choice.selected);
         return;
       }
 
       const address = await connectWallet();
       if (!address) throw new WalletPaymentError("user_rejected", "The wallet request was cancelled.");
 
-      const walletNetwork = await getWalletNetwork().catch(() => null);
-      if (walletNetwork && walletNetwork.networkPassphrase !== NETWORK_PASSPHRASE) {
-        throw new WalletPaymentError("wrong_network", "The wallet is connected to the wrong Stellar network.");
-      }
-
-      const current = await api.getLink(initial.link.id);
-      if (current.link.status !== "active" && current.link.status !== "underpaid") {
-        throw new WalletPaymentError("unavailable", "This payment link is no longer available.");
-      }
+      const current = await readPayableLink();
 
       // Issue 5.47: when the link allows paying in other assets, offer the
       // choice BEFORE anything is built or signed. No options (or the flag off)
@@ -131,7 +158,7 @@ export default function WalletPayButton({ initial, disabled = false, onSubmitted
         // asset, so a failure degrades to "no other options".
         const quote = await api.getPayOptions(initial.link.id, address).catch(() => null);
         if (quote && quote.options.length > 0) {
-          setChoice({ address, link: current, quote, selected: null });
+          setChoice({ address, quote, selected: null });
           return;
         }
       }
@@ -148,7 +175,7 @@ export default function WalletPayButton({ initial, disabled = false, onSubmitted
     } finally {
       setBusy(false);
     }
-  }, [choice, initial, submit]);
+  }, [choice, initial, readPayableLink, submit]);
 
   /**
    * The active quote aged out. Re-price, and keep the buyer's asset when it is
@@ -160,7 +187,7 @@ export default function WalletPayButton({ initial, disabled = false, onSubmitted
     if (!active) return;
     let quote: PayOptions;
     try {
-      quote = await api.getPayOptions(active.link.link.id, active.address);
+      quote = await api.getPayOptions(initial.link.id, active.address);
     } catch {
       // A failed re-quote is not "no other assets". Reducing it to an empty
       // list would drop the buyer's chosen asset and quietly point the next
@@ -168,15 +195,8 @@ export default function WalletPayButton({ initial, disabled = false, onSubmitted
       // Keep the choice; the expired quote stays visible instead.
       return;
     }
-    setChoice((prev) => {
-      if (!prev) return prev;
-      const wanted = prev.selected;
-      const stillOffered = wanted
-        ? quote.options.find((option) => sameAsset(option.sourceAsset, wanted.sourceAsset))
-        : undefined;
-      return { ...prev, quote, selected: stillOffered ?? null };
-    });
-  }, [choice]);
+    setChoice((prev) => (prev ? { ...prev, quote, selected: stillOffered(quote, prev.selected) } : prev));
+  }, [choice, initial.link.id]);
 
   return (
     <div className="wallet-pay">
@@ -212,6 +232,19 @@ export default function WalletPayButton({ initial, disabled = false, onSubmitted
   );
 }
 
+/** The buyer's asset in a newer quote, or null (the link asset) if it is gone. */
+function stillOffered(quote: PayOptions, wanted: PayOption | null): PayOption | null {
+  if (!wanted) return null;
+  return quote.options.find((option) => sameAsset(option.sourceAsset, wanted.sourceAsset)) ?? null;
+}
+
+/** What a payment built now would send: only the remainder on an underpaid link. */
+function owedStroops({ link, request }: LinkWithRequest): bigint {
+  return link.status === "underpaid"
+    ? toStroops(link.amount) - toStroops(link.paidAmount ?? "0")
+    : toStroops(request.amount);
+}
+
 export async function buildPaymentXdr({ address, initial, payOption }: PaymentBuildContext): Promise<string> {
   // Issue 5.48 constructs the path payment for a chosen foreign asset. Until it
   // lands this builder can only pay the link asset, so it refuses a choice it
@@ -235,9 +268,7 @@ export async function buildPaymentXdr({ address, initial, payOption }: PaymentBu
   }
 
   const expected = initial.request.asset;
-  const outstanding = initial.link.status === "underpaid"
-    ? toStroops(initial.link.amount) - toStroops(initial.link.paidAmount ?? "0")
-    : toStroops(initial.request.amount);
+  const outstanding = owedStroops(initial);
   if (outstanding <= 0n) {
     throw new WalletPaymentError("unavailable", "This payment link is already fully paid.");
   }
@@ -322,6 +353,8 @@ function walletErrorCopy(
         : "There is not enough market depth to pay this in the selected asset right now.";
     case "wrong_network":
       return "Your wallet is connected to the wrong Stellar network. Switch networks and try again.";
+    case "amount_changed":
+      return "The amount still owed on this link changed. Check the new amount, then press pay again.";
     case "path_payment_unavailable":
       // Honest interim copy until 5.48 lands: say plainly that this route isn't
       // open yet and which choice still works, rather than a vague failure.
