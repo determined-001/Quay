@@ -1,7 +1,7 @@
-import { and, desc, eq, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, lt, notInArray, or } from "drizzle-orm";
 import type { Invoice, InvoiceLineItem, InvoiceState } from "@checkout/core";
 import type { DB } from "../db/client";
-import { invoices } from "../db/schema";
+import { invoices, links } from "../db/schema";
 
 /**
  * An invoice as it is stored (issue 4.67). The client's email and address are
@@ -53,6 +53,29 @@ export interface InvoiceRepository {
   deleteDraft(id: string): Promise<boolean>;
   /** A seller's invoices, newest first. */
   listBySeller(sellerId: string, opts: { limit: number; before?: InvoicePageCursor }): Promise<StoredInvoice[]>;
+  /**
+   * Issued invoices that are past due (`dueAt < now`, the same strict test as
+   * `invoiceStatus`) and whose overdue notification was not claimed yet, oldest
+   * due date first, at most `limit`. Invoices whose payment link is in one of
+   * `skipLinkStatuses` (paid, cancelled) are left out in SQL: they never become
+   * overdue, and if they were only filtered afterwards they would fill every
+   * batch forever and starve the invoices behind them. An invoice without a
+   * link is not fully issued yet and is left out as well.
+   */
+  listOverdueCandidates(now: number, limit: number, skipLinkStatuses: readonly string[]): Promise<StoredInvoice[]>;
+  /**
+   * Claims the overdue notification of one invoice: a single conditional
+   * `UPDATE ... WHERE overdue_notified_at IS NULL ... RETURNING`, so of any
+   * number of sweepers that try the same invoice exactly one gets true. The
+   * claim also re-checks that the invoice is still open and past due, so an
+   * invoice voided since it was read is not claimed.
+   */
+  claimOverdueNotification(id: string, now: number): Promise<boolean>;
+  /**
+   * Gives a claim back, but only while it is still the one made at `claimedAt`,
+   * so a release can never undo some other sweeper's claim.
+   */
+  releaseOverdueClaim(id: string, claimedAt: number): Promise<void>;
 }
 
 function toRow(r: typeof invoices.$inferSelect): StoredInvoice {
@@ -134,5 +157,47 @@ export class DrizzleInvoiceRepository implements InvoiceRepository {
       .orderBy(desc(invoices.createdAt), desc(invoices.id))
       .limit(opts.limit);
     return rows.map(toRow);
+  }
+
+  async listOverdueCandidates(now: number, limit: number, skipLinkStatuses: readonly string[]): Promise<StoredInvoice[]> {
+    const rows = await this.db
+      .select({ invoice: invoices })
+      .from(invoices)
+      .innerJoin(links, eq(links.id, invoices.linkId))
+      .where(
+        and(
+          eq(invoices.state, "open"),
+          isNotNull(invoices.linkId),
+          isNull(invoices.overdueNotifiedAt),
+          lt(invoices.dueAt, now),
+          skipLinkStatuses.length > 0 ? notInArray(links.status, [...skipLinkStatuses]) : undefined,
+        ),
+      )
+      .orderBy(asc(invoices.dueAt), asc(invoices.id))
+      .limit(limit);
+    return rows.map((r) => toRow(r.invoice));
+  }
+
+  async claimOverdueNotification(id: string, now: number): Promise<boolean> {
+    const claimed = await this.db
+      .update(invoices)
+      .set({ overdueNotifiedAt: now })
+      .where(
+        and(
+          eq(invoices.id, id),
+          eq(invoices.state, "open"),
+          isNull(invoices.overdueNotifiedAt),
+          lt(invoices.dueAt, now),
+        ),
+      )
+      .returning({ id: invoices.id });
+    return claimed.length === 1;
+  }
+
+  async releaseOverdueClaim(id: string, claimedAt: number): Promise<void> {
+    await this.db
+      .update(invoices)
+      .set({ overdueNotifiedAt: null })
+      .where(and(eq(invoices.id, id), eq(invoices.overdueNotifiedAt, claimedAt)));
   }
 }

@@ -537,6 +537,9 @@ export const invoices = sqliteTable("invoices", {
   // SQLite treats NULLs as distinct, so drafts, which have no number, never collide.
   uniqueIndex("invoices_seller_number_unique").on(table.sellerId, table.number),
   index("invoices_seller_created_idx").on(table.sellerId, table.createdAt),
+  // The overdue sweep (issue 4.70) reads open invoices past their due date that
+  // were not notified yet, oldest first, on every watcher tick.
+  index("invoices_overdue_sweep_idx").on(table.state, table.overdueNotifiedAt, table.dueAt),
 ]);
 
 /**

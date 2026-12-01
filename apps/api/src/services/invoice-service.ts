@@ -10,12 +10,16 @@ import {
   type LinkStatus,
   type SellerRepository,
   type UpdateInvoiceBody,
+  type Webhook,
+  type WebhookRepository,
 } from "@checkout/core";
+import { env } from "../env";
 import type { InvoicePageCursor, InvoiceRepository, StoredInvoice, StoredInvoicePatch } from "../repos/invoices";
 import type { InvoicePdfView } from "./invoice-pdf";
 import { newId } from "./ids";
 import { HttpError, type LinkService } from "./link-service";
 import { decryptSecret, encryptSecret } from "./secret-crypto";
+import type { WebhookSender } from "./webhook-sender";
 
 /** The seller's own view of an invoice: everything, with the derived status. */
 export type InvoiceView = Invoice & { status: InvoiceStatus };
@@ -46,12 +50,22 @@ export interface InvoiceNumberAllocator {
 export const INVOICE_PAGE_DEFAULT = 50;
 export const INVOICE_PAGE_MAX = 200;
 
+/**
+ * The most invoices one overdue sweep claims. The sweep runs on every watcher
+ * tick, so a backlog (the flag was off for a while, or many invoices fell due
+ * together) drains over the next ticks instead of in one long burst.
+ */
+export const OVERDUE_SWEEP_BATCH = 100;
+
 const PAID_LINK_STATUSES: ReadonlySet<LinkStatus> = new Set([
   "paid",
   "offramp_pending",
   "offramp_settled",
   "offramp_failed",
 ]);
+
+/** Link statuses in which an open invoice can never be overdue: `invoiceStatus` reads them as paid or void. */
+const SETTLED_OR_VOID_LINK_STATUSES: readonly LinkStatus[] = [...PAID_LINK_STATUSES, "cancelled"];
 
 export function encodeInvoiceCursor(cursor: InvoicePageCursor): string {
   return Buffer.from(`${cursor.createdAt}:${cursor.id}`, "utf8").toString("base64url");
@@ -81,6 +95,15 @@ export class InvoiceService {
       /** Where an invoice PDF points the client to pay: the web app's origin, and the network the invoice is payable on. */
       pdf: { webUrl: string; network: InvoicePdfView["network"] };
       now?: () => number;
+      /** What the overdue sweep (issue 4.70) needs. Without both, the sweep does nothing. */
+      webhooks?: Pick<WebhookRepository, "listBySeller">;
+      webhookSender?: Pick<WebhookSender, "enqueue">;
+      /** Defaults to `INVOICES_ENABLED`. */
+      invoicesEnabled?: boolean;
+      /** Most invoices claimed per sweep. Defaults to `OVERDUE_SWEEP_BATCH`. */
+      overdueBatchSize?: number;
+      /** Receives one line per failed invoice: ids and error text only, never client data. */
+      log?: (message: string) => void;
     },
   ) {}
 
@@ -324,5 +347,89 @@ export class InvoiceService {
       status: invoiceStatus(invoice, await this.linkStatus(invoice), this.now()),
       linkId: invoice.linkId,
     };
+  }
+
+  /**
+   * Fires `invoice.overdue` once for each issued invoice that is past its due
+   * date and unpaid (issue 4.70). Returns how many invoices it claimed.
+   *
+   * It runs at the end of a watcher tick, after payment matching, so a payment
+   * matched in the same tick makes the invoice `paid` and prevents the event.
+   * "Overdue" is not stored; it is `invoiceStatus` (core) read against the
+   * invoice's link, so a paid, void, cancelled or draft invoice never fires.
+   * Paid-in-full invoices stay paid however much of them was refunded: a refund
+   * does not change the link's status.
+   *
+   * Exactly-once rests on one conditional write per invoice,
+   * `UPDATE ... WHERE overdue_notified_at IS NULL RETURNING`, made BEFORE the
+   * event is queued (the `claimForCashOut` pattern): of two workers that try the
+   * same invoice, one gets the row and the other skips it.
+   *
+   * Failure behaviour, stated honestly. The claim and the queue write are two
+   * writes in two repositories, not one transaction. If the queue write fails
+   * the claim is given back, so the next tick retries: the event is delayed, not
+   * lost. If the queue write failed half way (a seller with several webhooks and
+   * a database error between them) the retry can deliver the event twice to the
+   * hooks that did get it, so delivery is at-least-once on that path and a
+   * receiver should treat `invoiceId` as the idempotency key. If the process dies
+   * between the claim and the queue write the event is lost (at-most-once on that
+   * path); an invoice already claimed is never re-announced.
+   *
+   * Bounded: at most `overdueBatchSize` invoices per call, oldest due first. One
+   * invoice failing does not stop the others.
+   */
+  async sweepOverdue(now: number = this.now()): Promise<number> {
+    const { webhooks, webhookSender } = this.deps;
+    if (!(this.deps.invoicesEnabled ?? env.invoicesEnabled) || !webhooks || !webhookSender) return 0;
+
+    const limit = Math.max(1, this.deps.overdueBatchSize ?? OVERDUE_SWEEP_BATCH);
+    const candidates = await this.deps.invoices.listOverdueCandidates(now, limit, SETTLED_OR_VOID_LINK_STATUSES);
+
+    const hooksBySeller = new Map<string, Webhook[]>();
+    let claimed = 0;
+    for (const invoice of candidates) {
+      try {
+        const link = invoice.linkId ? await this.deps.links.findById(invoice.linkId) : null;
+        // The candidate query already left out settled and cancelled links; this
+        // is the authoritative check, and also covers a link that changed since.
+        if (!link || invoiceStatus(invoice, link.status, now) !== "overdue") continue;
+
+        let hooks = hooksBySeller.get(invoice.sellerId);
+        if (!hooks) {
+          hooks = await webhooks.listBySeller(invoice.sellerId);
+          hooksBySeller.set(invoice.sellerId, hooks);
+        }
+
+        if (!(await this.deps.invoices.claimOverdueNotification(invoice.id, now))) continue;
+        claimed += 1;
+        // Claimed with no webhook registered: nothing to send. The claim stays so
+        // the invoice does not come back every tick; like link events, an event is
+        // not replayed to a webhook registered afterwards.
+        if (hooks.length === 0) continue;
+
+        try {
+          await webhookSender.enqueue(hooks, link.id, {
+            event: "invoice.overdue",
+            // A whitelist. The client's name, email and address are never here.
+            data: {
+              invoiceId: invoice.id,
+              number: invoice.number,
+              linkId: link.id,
+              total: invoice.total,
+              paidAmount: link.paidAmount ?? "0",
+              asset: link.asset,
+              dueAt: invoice.dueAt,
+            },
+          });
+        } catch (err) {
+          claimed -= 1;
+          await this.deps.invoices.releaseOverdueClaim(invoice.id, now);
+          throw err;
+        }
+      } catch (err) {
+        this.deps.log?.(`overdue sweep: invoice ${invoice.id} failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return claimed;
   }
 }

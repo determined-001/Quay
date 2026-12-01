@@ -95,6 +95,14 @@ docs:check-env-docs` keeps it in step with the code.
 
 ### Added
 
+- `invoice.overdue` webhook (issue #562), only while `INVOICES_ENABLED` is on:
+  when an issued invoice passes its due date unpaid, the seller's webhooks get
+  one `invoice.overdue` event, queued like any link event and shown in the
+  payment link's delivery history. It carries the invoice id, number, link id,
+  total, amount paid, asset and due date, and no client name, email or address.
+  It never fires for a draft, void or paid invoice, and a payment confirmed in
+  the same watcher tick prevents it. Migration `0011` adds an index for the sweep
+  to the `invoices` table. See [`docs/API.md`](./docs/API.md).
 - Refund status on the link page and the receipt (issue #541), only while
   `REFUNDS_ENABLED` is on: `GET /links/:id/detail` returns the link's `refunds`,
   `GET /r/:reference` returns `refundedAmount` and the confirmed `refunds`

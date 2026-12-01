@@ -2789,7 +2789,7 @@ registered URL.
 | `link.cancelled`        | seller voided the link                              |
 | `link.expired`          | TTL elapsed before payment confirmed                |
 | `payment.unmatched`     | a payment arrived matching an expired or cancelled link |
-| `invoice.overdue`       | *(Planned, behind `INVOICES_ENABLED`)* an issued, unpaid invoice reaches its due date (`now > dueAt`) without payment |
+| `invoice.overdue`       | *(Behind `INVOICES_ENABLED`)* an issued, unpaid invoice reaches its due date (`now > dueAt`) without payment; fired once per invoice |
 | `offramp.settled`       | a cash-out job settled                              |
 | `offramp.failed`        | a cash-out job failed                               |
 | `offramp.transfer_required` | anchor has published deposit instructions; the seller's wallet must send USDC to the anchor to fund the withdrawal |
@@ -2850,8 +2850,9 @@ The `transfer` object contains the SEP-6 deposit instructions the seller's walle
 }
 ```
 
-#### Invoice events (`invoice.overdue`) *(planned)*
-Fired once when an issued, unpaid invoice reaches its due date (`now > dueAt`).
+#### Invoice events (`invoice.overdue`)
+Fired once when an issued, unpaid invoice reaches its due date (`now > dueAt`). Only sent while
+`INVOICES_ENABLED` is on; with the flag off nothing is checked and nothing is sent.
 ```json
 {
   "event": "invoice.overdue",
@@ -2876,6 +2877,24 @@ processing by accounting integrations.
 
 The `invoice.overdue` payload contains **no client personal data** (no client name, email, or address).
 `id` in the webhook delivery record matches `linkId`, so delivery history appears on the link.
+`paidAmount` is the amount paid so far (`"0"` when nothing was paid; an underpaid invoice is overdue
+too, and `paidAmount` shows how much is still missing from `total`).
+
+How the event is sent:
+
+- A background sweep runs at the end of every ledger-watcher tick, after payments are matched, so
+  a payment that settles in the same tick prevents the event. It checks at most 100 invoices per tick,
+  oldest due date first, so a backlog is sent over the next ticks rather than in one burst.
+- It is **never sent** for a draft, a void invoice, an invoice whose link was cancelled, or an invoice
+  that is paid (a payment link in `paid` or an `offramp_*` state). Refunding a paid invoice does not
+  make it overdue.
+- It is sent **once per invoice**. The sweep first claims the invoice with one conditional database
+  write and only then queues the event, so two API instances never both send it. If queueing fails the
+  claim is given back and the next tick tries again; if the seller has several webhooks and the failure
+  falls between them, a retry can send the event twice to the webhooks that already got it, so treat
+  `invoiceId` as an idempotency key. If the process stops between the claim and the queue write, that
+  one event is lost and is not re-sent.
+- A webhook registered after an invoice became overdue does not receive that invoice's event.
 
 #### Body for `link.refunded`
 Sent when a submitted refund is confirmed on the ledger (only while `REFUNDS_ENABLED` is on).

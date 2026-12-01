@@ -409,6 +409,11 @@ export async function createContainer(): Promise<Container> {
     numbers: new DrizzleInvoiceCounterRepository(db),
     // The web app's origin (the first CORS origin) is where the PDF sends the client to pay.
     pdf: { webUrl: env.corsOrigins[0] ?? "http://localhost:3000", network: env.network },
+    // The overdue sweep (issue 4.70) queues `invoice.overdue` like any link event.
+    webhooks: webhooksRepo,
+    webhookSender,
+    invoicesEnabled: env.invoicesEnabled,
+    log: (m) => console.log(`[invoices] ${m}`),
   });
 
   const loop = new WatcherLoop({
@@ -416,6 +421,8 @@ export async function createContainer(): Promise<Container> {
     links: linksRepo,
     state: stateRepo,
     service,
+    invoiceService,
+    invoicesEnabled: env.invoicesEnabled,
     pollMs: env.pollMs,
     logger,
     pageLimit: env.watchPageLimit,
