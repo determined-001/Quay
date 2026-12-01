@@ -150,8 +150,8 @@ export interface PreparedRefund {
   /** The unsigned transaction envelope, base64. The seller's wallet signs it. */
   xdr: string;
   networkPassphrase: string;
-  /** ISO time after which the transaction can no longer be submitted. */
-  expiresAt: string;
+  /** Epoch milliseconds after which the transaction can no longer be submitted. */
+  expiresAt: number;
 }
 
 /**
@@ -2680,7 +2680,7 @@ export class LinkService {
       refundId: refund.id,
       xdr: tx.toXDR(),
       networkPassphrase: this.deps.stellar.networkPassphrase,
-      expiresAt: new Date(maxTime * 1000).toISOString(),
+      expiresAt: maxTime * 1000,
     };
   }
 

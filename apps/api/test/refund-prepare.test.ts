@@ -153,7 +153,7 @@ describe("LinkService.prepareRefund (issue 4.59)", () => {
     expect(tx.signatures).toHaveLength(0);
 
     expect(prepared.networkPassphrase).toBe(Networks.TESTNET);
-    expect(prepared.expiresAt).toBe("2026-11-26T12:05:00.000Z");
+    expect(prepared.expiresAt).toBe(Date.parse("2026-11-26T12:05:00.000Z"));
   });
 
   it("stores a prepared refund for the payment, with the id it returns", async () => {

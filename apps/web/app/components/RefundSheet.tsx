@@ -451,7 +451,7 @@ export default function RefundSheet({
       const kept = held.current;
       let prepared =
         kept?.requestKey === requestKey &&
-        new Date(kept.prepared.expiresAt).getTime() - serverNow() > EXPIRY_MARGIN_MS
+        kept.prepared.expiresAt - serverNow() > EXPIRY_MARGIN_MS
           ? kept.prepared
           : null;
       if (!prepared) {

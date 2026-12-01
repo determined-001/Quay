@@ -189,7 +189,7 @@ const PREPARED_REFUND = {
   refundId: "rfd_1",
   xdr: "AAAA",
   networkPassphrase: "Test SDF Network ; September 2015",
-  expiresAt: "2026-11-26T12:05:00.000Z",
+  expiresAt: Date.parse("2026-11-26T12:05:00.000Z"),
 };
 
 describe("POST /links/:id/refunds (issue 4.59)", () => {

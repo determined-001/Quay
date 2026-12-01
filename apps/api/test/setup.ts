@@ -31,7 +31,7 @@ import type {
   OffRampJob,
   OffRampInitiation,
 } from "@checkout/core";
-import type { StellarConfig } from "@checkout/stellar";
+import type { RefundHorizonLookup, StellarConfig } from "@checkout/stellar";
 import type { DB } from "../src/db/client";
 import { FakeTelemetryRepository } from "./fakes";
 
@@ -295,7 +295,10 @@ export interface TestContainer extends Container {
   stop(): void;
 }
 
-export async function createTestContainer(): Promise<TestContainer> {
+export async function createTestContainer(
+  /** `horizon` is what refund confirmation reads; only a live test passes the real one. */
+  opts: { horizon?: RefundHorizonLookup } = {},
+): Promise<TestContainer> {
   const repos = await withTestDb();
 
   const rail = new FakeRailPort();
@@ -312,6 +315,7 @@ export async function createTestContainer(): Promise<TestContainer> {
     webhooks: repos.webhooks,
     rail,
     refunds: new DrizzleRefundRepository(repos.db),
+    horizon: opts.horizon,
     offramp,
     offrampState,
     kyc: new NoKycRequired(),

@@ -132,8 +132,8 @@ export interface PreparedRefund {
   /** Base64 transaction envelope. The server never signs it. */
   xdr: string;
   networkPassphrase: string;
-  /** ISO time after which the transaction can no longer be submitted. */
-  expiresAt: string;
+  /** Epoch milliseconds after which the transaction can no longer be submitted. */
+  expiresAt: number;
 }
 
 export interface PrepareRefundInput {

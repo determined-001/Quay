@@ -126,7 +126,7 @@ function fakeApi(): FakeApi {
         refundId: "rfd_1",
         xdr: preparedXdr(input),
         networkPassphrase: Networks.TESTNET,
-        expiresAt: new Date(Date.now() + 300_000).toISOString(),
+        expiresAt: Date.now() + 300_000,
       },
     ],
     submit: () => [200, { txHash: "c".repeat(64), outcome: "submitted" }],
@@ -393,7 +393,7 @@ describe("RefundSheet form", () => {
         refundId: "rfd_1",
         xdr: preparedXdr(input, over),
         networkPassphrase: Networks.TESTNET,
-        expiresAt: new Date(Date.now() + 300_000).toISOString(),
+        expiresAt: Date.now() + 300_000,
       },
     ];
     await open();
