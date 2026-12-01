@@ -38,6 +38,7 @@ function makeService(over: Partial<ConstructorParameters<typeof InvoiceService>[
     // The sweep never issues or voids, so the link service is not reached.
     linkService: {} as never,
     numbers: { next: async () => 1 },
+    pdf: { webUrl: "http://localhost:3000", network: "testnet" },
     webhooks: ctx.webhooks,
     webhookSender: sender,
     invoicesEnabled: true,
