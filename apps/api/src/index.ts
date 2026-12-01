@@ -5,6 +5,7 @@ import { bodyLimit } from "hono/body-limit";
 import { env } from "./env";
 import { createContainer } from "./services/container";
 import { linkRoutes } from "./routes/links";
+import { invoiceRoutes } from "./routes/invoices";
 import { webhookRoutes } from "./routes/webhooks";
 import { apiKeyRoutes } from "./routes/api-keys";
 import { publicRoutes } from "./routes/public";
@@ -24,6 +25,7 @@ import { RedisStore } from "./middleware/redis-store";
 import { requestContext } from "./request-context";
 import { buildAuthMiddleware, apiKeyRateLimitKey } from "./middleware/auth";
 import { installErrorHandler } from "./error-handler";
+import { startRefundPoller } from "./worker/watcher-loop";
 
 const SHUTDOWN_TIMEOUT_MS = env.shutdownTimeoutMs;
 
@@ -87,6 +89,17 @@ async function main(): Promise<void> {
     keyFor: apiKeyRateLimitKey(container.apiKeys),
     name: "strict",
   });
+  // The public invoice view takes no credentials, so it gets its own bucket
+  // per client address: reading invoices cannot use up the strict limit that
+  // protects sign-in and link creation, and the reverse.
+  const invoicePublicLimit = rateLimit({
+    windowMs: env.rateLimitWindowMs,
+    max: env.rateLimitMax,
+    store: rateLimitStore,
+    trustProxyHops: env.trustProxyHops,
+    name: "invoice_public",
+  });
+
   // Anchor SEP-10 requests trigger outbound calls to the anchor. Keep their
   // strict budget per authenticated seller so one credential cannot amplify
   // traffic at the anchor, regardless of which IP or API key it uses.
@@ -169,6 +182,13 @@ async function main(): Promise<void> {
   });
 
   app.route("/links", linkRoutes(container, strictRateLimit));
+  // Invoices (issue 4.67). Dark behind INVOICES_ENABLED: every route answers 501 until it is on.
+  if (container.invoices) {
+    app.route(
+      "/invoices",
+      invoiceRoutes(container, container.invoices, { strict: strictRateLimit, publicRead: invoicePublicLimit }, env),
+    );
+  }
   app.route("/webhooks", webhookRoutes(container));
 
   // Receipt-specific limiter: tighter than the global cap but looser than
@@ -254,6 +274,14 @@ async function main(): Promise<void> {
 
   container.start();
 
+  // Refund confirmation (issue #538). With REFUNDS_ENABLED off nothing can be
+  // `submitted`, so startRefundPoller creates no timer at all. E2E test mode
+  // promises a process that makes no outbound calls, so it stays off there too.
+  const stopRefundPoller = startRefundPoller(container.service, env.refundPollIntervalMs, {
+    enabled: env.refundsEnabled && !env.e2eTestMode,
+    logger,
+  });
+
   let server: ReturnType<typeof serve> | undefined = serve({ fetch: app.fetch, port: env.apiPort }, (info) => {
     logger.info(
       {
@@ -287,6 +315,7 @@ async function main(): Promise<void> {
     server.close(() => {
       void (async () => {
         try {
+          stopRefundPoller();
           await container.stop();
         } catch (err) {
           logger.warn({ event: "api.shutdown.stop_failed", err }, "container stop failed during shutdown");

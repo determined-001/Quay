@@ -150,4 +150,24 @@ describe("renderInvoicePdf", () => {
     expect(pdfText(compressed)).not.toContain("INV-0001");
     expect(compressed.length).toBeLessThan(plain.length);
   });
+
+  it("draws text from outside Latin-1 and control characters without failing, and keeps the file well formed", async () => {
+    const hostile = "Caf\u00e9 \u65e5\u672c\u8a9e \u{1F600} \u0000\u0007 ) ( \\ <script>alert(1)</script> %%EOF";
+    const pdf = await renderInvoicePdf(
+      view({ clientName: hostile, clientAddress: hostile, sellerName: hostile, lineItems: [{ description: hostile, quantity: 1, unitPrice: "1" }], total: "1" }),
+      { compress: false },
+    );
+    expect(pdf.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    expect(pdf.subarray(-8).toString("latin1")).toContain("%%EOF");
+    // The hostile text is inside string objects: the parentheses and backslash are escaped, never closing one.
+    expect(pdf.toString("latin1")).not.toContain("<script>");
+  });
+
+  it("wraps the longest allowed fields instead of overflowing or failing", async () => {
+    const long = "W".repeat(200);
+    const pdf = await renderInvoicePdf(
+      view({ clientName: "N".repeat(120), clientAddress: "A".repeat(500), lineItems: [{ description: long, quantity: 100000, unitPrice: "9007199.2547409" }], total: "900719925474.09" }),
+    );
+    expect(pdf.length).toBeLessThan(200_000);
+  });
 });

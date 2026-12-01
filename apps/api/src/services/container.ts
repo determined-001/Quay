@@ -6,6 +6,7 @@ import {
   HorizonWatcher,
   StreamingHorizonWatcher,
   realHorizonClient,
+  createHorizonLookup,
   type HorizonStatus,
 } from "@checkout/stellar";
 import {
@@ -63,8 +64,11 @@ import {
   DrizzlePrefillConsentRepository,
   DrizzleSellerProfileRepository,
   DrizzleRefundRepository,
+  DrizzleInvoiceCounterRepository,
 } from "../repos/index";
 import { LinkService } from "./link-service";
+import { InvoiceService } from "./invoice-service";
+import { DrizzleInvoiceRepository } from "../repos/invoices";
 import { AnchorHealth, AnchorHealthRegistry } from "./anchor-health";
 import {
   WatcherLoop,
@@ -126,6 +130,8 @@ export interface Container {
   telemetry: OffRampTelemetryRepository;
   /** Refunds against a link's payments (issue 4.58). */
   refunds: RefundRepository;
+  /** Invoices (issue 4.67). Optional so a hand-built container in a test can leave it out. */
+  invoices?: InvoiceService;
   config: { network: string; horizonUrl: string; sellerWallet: string | null; kycStatusCacheMs?: number };
   horizonStatus(): HorizonStatus;
   /** Optional SSRF guard override for webhook URLs. Tests inject a permissive
@@ -366,12 +372,17 @@ export async function createContainer(): Promise<Container> {
       ? (customer, anchorLabel) => anchorRegistry.hasLiveSession(customer, anchorLabel)
       : undefined,
     piiAudit: piiAuditService,
+    // Refund confirmation (issue #538): the Horizon reads that say whether a
+    // submitted refund's transaction landed.
+    horizon: createHorizonLookup(stellar.horizonUrl),
     // Paying a link with another asset (issues 8.30, 4.64). The switch and the
     // slippage are issue 8.30's settings, PATH_PAYMENTS_ENABLED and
     // PATH_PAYMENTS_MAX_SLIPPAGE_BPS.
+    refunds: refundsRepo,
     pathPayments: {
       enabled: env.pathPaymentsEnabled,
       maxSlippageBps: env.pathPaymentsMaxSlippageBps,
+      maxPriceImpactBps: env.pathPaymentsMaxPriceImpactBps,
       sourceAssets: [...env.pathPaymentsSourceAssets],
       quoteTtlMs: env.pathQuoteTtlMs,
       horizon: realHorizonClient(stellar.horizonUrl),
@@ -386,6 +397,19 @@ export async function createContainer(): Promise<Container> {
   if (backfilled > 0) {
     console.log(`[offramp] backfilled ${backfilled} link(s) stuck with lost job state -> offramp_failed`);
   }
+
+  // Invoices (issue 4.67).
+  const invoicesRepo = new DrizzleInvoiceRepository(db);
+  const invoiceService = new InvoiceService({
+    invoices: invoicesRepo,
+    links: linksRepo,
+    sellers: sellersRepo,
+    linkService: service,
+    // One atomic statement per number (issue 4.68): two concurrent issues cannot get the same one.
+    numbers: new DrizzleInvoiceCounterRepository(db),
+    // The web app's origin (the first CORS origin) is where the PDF sends the client to pay.
+    pdf: { webUrl: env.corsOrigins[0] ?? "http://localhost:3000", network: env.network },
+  });
 
   const loop = new WatcherLoop({
     watcher,
@@ -461,6 +485,7 @@ export async function createContainer(): Promise<Container> {
       : null,
     telemetry: telemetryRepo,
     refunds: refundsRepo,
+    invoices: invoiceService,
     config: { network: stellar.network, horizonUrl: stellar.horizonUrl, sellerWallet, kycStatusCacheMs: env.kycStatusCacheMs },
     horizonStatus: () => pollingWatcher.getStatus(),
     metricsToken,

@@ -500,7 +500,41 @@ const EVERY_ERROR_CODE: Record<ApiErrorCode, true> = {
   quote_expired: true,
   request_in_progress: true,
   challenge_rejected: true,
+  refunds_disabled: true,
+  refund_destination_cannot_receive: true,
+  refund_exceeds_refundable: true,
+  refund_expired: true,
+  refund_not_prepared: true,
+  invalid_refund_amount: true,
+  invalid_memo: true,
+  malformed_xdr: true,
+  invalid_operations: true,
+  source_mismatch: true,
+  transaction_mismatch: true,
+  fee_bump_not_supported: true,
 };
+
+// The bodies and statuses the refund routes actually answer with.
+describe("classifyError for the refund routes", () => {
+  it.each([
+    [409, { error: "refund_expired" }, "refund_expired"],
+    [409, { error: "refund_not_prepared", status: "failed" }, "refund_not_prepared"],
+    [409, { error: "refund_exceeds_refundable", refundable: "6" }, "refund_exceeds_refundable"],
+    [409, { error: "payment_rejected", reason: "payment_rejected" }, "payment_rejected"],
+    [409, { error: "payment_rejected", reason: "insufficient_balance" }, "insufficient_balance"],
+    [409, { error: "payment_rejected", reason: "missing_trustline" }, "missing_trustline"],
+    [400, { error: "transaction_mismatch", field: "hash" }, "transaction_mismatch"],
+    [400, { error: "source_mismatch", field: "source" }, "source_mismatch"],
+    [400, { error: "invalid_operations", field: "operations" }, "invalid_operations"],
+    [400, { error: "malformed_xdr" }, "malformed_xdr"],
+    [400, { error: "fee_bump_not_supported" }, "fee_bump_not_supported"],
+    [400, { error: "invalid_memo" }, "invalid_memo"],
+    [422, { error: "refund_destination_cannot_receive", reason: "no_trustline" }, "refund_destination_cannot_receive"],
+    [501, { error: "refunds_disabled" }, "refunds_disabled"],
+  ] as [number, Record<string, unknown>, ApiErrorCode][])("%i %j -> %s", (status, body, code) => {
+    expect(classifyError(status, body)).toBe(code);
+  });
+});
 
 const ALL_ERROR_CODES = Object.keys(EVERY_ERROR_CODE) as ApiErrorCode[];
 
