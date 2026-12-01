@@ -3,9 +3,9 @@
     "api": {
       "consecutiveFailures": 1,
       "lastStatus": "down",
-      "lastCheckedAt": "2026-11-30T21:41:30.921Z",
+      "lastCheckedAt": "2026-12-01T10:12:43.901Z",
       "today": {
-        "date": "2026-11-30",
+        "date": "2026-12-01",
         "up": 0,
         "down": 1
       },
@@ -126,9 +126,9 @@
     "web": {
       "consecutiveFailures": 0,
       "lastStatus": "up",
-      "lastCheckedAt": "2026-11-30T21:41:31.331Z",
+      "lastCheckedAt": "2026-12-01T10:12:44.100Z",
       "today": {
-        "date": "2026-11-30",
+        "date": "2026-12-01",
         "up": 1,
         "down": 0
       },
@@ -367,9 +367,9 @@
     "mainnet-api": {
       "consecutiveFailures": 1,
       "lastStatus": "down",
-      "lastCheckedAt": "2026-11-30T21:41:46.333Z",
+      "lastCheckedAt": "2026-12-01T10:12:59.102Z",
       "today": {
-        "date": "2026-11-30",
+        "date": "2026-12-01",
         "up": 0,
         "down": 1
       },
