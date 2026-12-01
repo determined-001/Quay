@@ -147,6 +147,9 @@ docs:check-env-docs` keeps it in step with the code.
 
 ### Changed
 
+- `PATH_PAYMENTS_MAX_PRICE_IMPACT_BPS` is now enforced: `GET /links/:id/pay-options`
+  leaves out paths on a market too thin for the amount, and answers
+  `"reason": "no_path"` when none survives (issue 2.18).
 - **Documentation updated for mainnet dashboard and retired testnet API**:
   updated `docs/PROPOSAL.md` to point the live demo at the mainnet dashboard
   with payments marked real and cash-out directed to local testnet, updated
