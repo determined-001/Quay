@@ -173,6 +173,10 @@ export default function InvoiceSheet({
 
   function removeLine(key: number) {
     if (lines.length <= 1) return;
+    // The removed row's button is unmounted, so keyboard focus goes to a neighbouring row
+    // rather than back to the top of the dialog.
+    const at = lines.findIndex((line) => line.key === key);
+    focusKey.current = (lines[at + 1] ?? lines[at - 1])?.key ?? null;
     setSaved(false);
     setLines((prev) => prev.filter((line) => line.key !== key));
   }
@@ -321,7 +325,7 @@ export default function InvoiceSheet({
               />
             </div>
 
-            <div className="row">
+            <div className="row row--even">
               <div className="field">
                 <label htmlFor={`${uid}-asset`}>Currency</label>
                 <select
@@ -364,7 +368,7 @@ export default function InvoiceSheet({
                     autoComplete="off"
                   />
                 </div>
-                <div className="row">
+                <div className="row row--even">
                   <div className="field">
                     <label htmlFor={`${uid}-q-${line.key}`}>Quantity</label>
                     <input

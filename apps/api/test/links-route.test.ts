@@ -1,7 +1,17 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { NOOP_LOGGER, OffRampDisabledError, type PaymentLink, type Seller, type SellerRepository, type TokenRevocationRepository } from "@checkout/core";
+import {
+  NOOP_LOGGER,
+  OffRampDisabledError,
+  type LinkPaymentRecord,
+  type PaymentLink,
+  type Refund,
+  type Seller,
+  type SellerRepository,
+  type TokenRevocationRepository,
+} from "@checkout/core";
 import type { Container } from "../src/services/container";
 import { SessionIssuer } from "../src/services/session";
+import { env } from "../src/env";
 import { linkRoutes } from "../src/routes/links";
 import { HttpError } from "../src/services/link-service";
 
@@ -61,8 +71,14 @@ function fakeContainer(): Container {
       getOfframpPollStatus: async () => null,
       createLink: async () => ({ link: ownedLink, request: {} as any }),
       listLinks: async () => [ownedLink],
+      listLinkRefunds: async () => [],
       cancelLink: async () => ({ ...ownedLink, status: "cancelled" as const }),
       refundPreflight: async () => ({ ok: true as const, destination: "GBUYER", memoRequired: false }),
+      prepareRefund: async () => PREPARED_REFUND,
+      submitRefund: async (_linkId: string, _refundId: string) => ({
+        refund: { id: "rfd_1", status: "submitted" } as any,
+        txHash: "tx_refund",
+      }),
       getCashOutTransfer: async (id: string) =>
         id === ownedLink.id
           ? {
@@ -75,7 +91,9 @@ function fakeContainer(): Container {
           : null,
     } as unknown as Container["service"],
     logger: NOOP_LOGGER,
-    links: {} as Container["links"],
+    links: {
+      listPaymentsForLink: async () => [],
+    } as unknown as Container["links"],
     sellers: sellers as unknown as Container["sellers"],
     webhooks: { listDeliveriesByLinkId: async () => [] } as unknown as Container["webhooks"],
     config: { network: "testnet", horizonUrl: "https://horizon-testnet.stellar.org", sellerWallet: owner.wallet },
@@ -161,13 +179,117 @@ describe("GET /links/:id — public checkout read", () => {
   });
 });
 
-describe("GET /links/:id/refunds/preflight", () => {
-  const previous = process.env.REFUNDS_ENABLED;
+/** The routes read env.refundsEnabled when they are built (how the string is
+ *  parsed is refunds-flag.test.ts's job), so set this before linkRoutes(). */
+function setRefunds(on: boolean): void {
+  (env as { refundsEnabled: boolean }).refundsEnabled = on;
+}
 
-  afterEach(() => {
-    if (previous === undefined) delete process.env.REFUNDS_ENABLED;
-    else process.env.REFUNDS_ENABLED = previous;
+const PREPARED_REFUND = {
+  refundId: "rfd_1",
+  xdr: "AAAA",
+  networkPassphrase: "Test SDF Network ; September 2015",
+  expiresAt: Date.parse("2026-11-26T12:05:00.000Z"),
+};
+
+describe("POST /links/:id/refunds (issue 4.59)", () => {
+  afterEach(() => setRefunds(false));
+
+  const path = `/${ownedLink.id}/refunds`;
+  const body = { payment: `${"a".repeat(64)}:1001`, amount: "4.5" };
+  const post = (extra: Record<string, string> = {}, payload: unknown = body) => ({
+    method: "POST",
+    headers: { "content-type": "application/json", ...extra },
+    body: JSON.stringify(payload),
   });
+
+  async function authed(container: Container, sellerId = owner.id) {
+    return { authorization: `Bearer ${await tokenFor(container.auth.session, sellerId)}` };
+  }
+
+  function spyOnPrepare(container: Container, impl: Container["service"]["prepareRefund"] = async () => PREPARED_REFUND) {
+    const calls: unknown[][] = [];
+    (container.service as { prepareRefund: Container["service"]["prepareRefund"] }).prepareRefund = async (...args) => {
+      calls.push(args);
+      return impl(...args);
+    };
+    return calls;
+  }
+
+  it("returns 501 refunds_disabled while the flag is off, before asking who is calling", async () => {
+    setRefunds(false);
+    const container = fakeContainer();
+    const calls = spyOnPrepare(container);
+    const app = linkRoutes(container, async (_c, next) => next());
+    const res = await app.request(path, post());
+    expect(res.status).toBe(501);
+    expect(await res.json()).toEqual({ error: "refunds_disabled" });
+    expect(calls).toEqual([]);
+  });
+
+  it("returns 401 when the caller is unauthenticated", async () => {
+    setRefunds(true);
+    const app = linkRoutes(fakeContainer(), async (_c, next) => next());
+    expect((await app.request(path, post())).status).toBe(401);
+  });
+
+  it("returns 404 for another seller's link and for an unknown link, and prepares nothing", async () => {
+    setRefunds(true);
+    const container = fakeContainer();
+    const calls = spyOnPrepare(container);
+    const app = linkRoutes(container, async (_c, next) => next());
+
+    const stranger = await app.request(path, post(await authed(container, other.id)));
+    expect(stranger.status).toBe(404);
+    expect(await stranger.json()).toEqual({ error: "not_found" });
+    const unknown = await app.request("/lnk_does_not_exist/refunds", post(await authed(container)));
+    expect(unknown.status).toBe(404);
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    [{ amount: "4.5" }, "no payment"],
+    [{ payment: "abc:1" }, "no amount"],
+    [{ payment: "abc:1", amount: "1", memoType: "note" }, "an unknown memo type"],
+    [{ payment: "abc:1", amount: "1", destination: "GEVIL" }, "a destination chosen by the caller"],
+  ] as [Record<string, string>, string][])("returns 400 invalid_body for %j (%s)", async (payload) => {
+    setRefunds(true);
+    const container = fakeContainer();
+    const calls = spyOnPrepare(container);
+    const app = linkRoutes(container, async (_c, next) => next());
+    const res = await app.request(path, post(await authed(container), payload));
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("invalid_body");
+    expect(calls).toEqual([]);
+  });
+
+  it("returns 201 with what the service prepared, and passes it the link id and the body", async () => {
+    setRefunds(true);
+    const container = fakeContainer();
+    const calls = spyOnPrepare(container);
+    const app = linkRoutes(container, async (_c, next) => next());
+    const payload = { ...body, memo: "deposit 7781", memoType: "text" };
+    const res = await app.request(path, post(await authed(container), payload));
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual(PREPARED_REFUND);
+    expect(calls).toEqual([[ownedLink.id, payload]]);
+  });
+
+  it("passes on a refusal with its status and details", async () => {
+    setRefunds(true);
+    const container = fakeContainer();
+    spyOnPrepare(container, async () => {
+      throw new HttpError(409, "refund_exceeds_refundable", { refundable: "6" });
+    });
+    const app = linkRoutes(container, async (_c, next) => next());
+    const res = await app.request(path, post(await authed(container)));
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "refund_exceeds_refundable", refundable: "6" });
+  });
+});
+
+describe("GET /links/:id/refunds/preflight", () => {
+  afterEach(() => setRefunds(false));
 
   function appFor(container = fakeContainer()) {
     return { container, app: linkRoutes(container, async (_c, next) => next()) };
@@ -175,9 +297,8 @@ describe("GET /links/:id/refunds/preflight", () => {
 
   const query = `/${ownedLink.id}/refunds/preflight?payment=abc:1&amount=4.5`;
 
-  it.each([undefined, "0", "yes"])("returns 501 refunds_disabled when REFUNDS_ENABLED is %j", async (value) => {
-    if (value === undefined) delete process.env.REFUNDS_ENABLED;
-    else process.env.REFUNDS_ENABLED = value;
+  it("returns 501 refunds_disabled while the flag is off", async () => {
+    setRefunds(false);
     const { app } = appFor();
     const res = await app.request(query);
     expect(res.status).toBe(501);
@@ -185,14 +306,14 @@ describe("GET /links/:id/refunds/preflight", () => {
   });
 
   it("returns 401 when the caller is unauthenticated", async () => {
-    process.env.REFUNDS_ENABLED = "1";
+    setRefunds(true);
     const { app } = appFor();
     const res = await app.request(query);
     expect(res.status).toBe(401);
   });
 
   it("returns 404 for an unknown link", async () => {
-    process.env.REFUNDS_ENABLED = "true";
+    setRefunds(true);
     const { container, app } = appFor();
     const token = await tokenFor(container.auth.session, owner.id);
     const res = await app.request(`/lnk_does_not_exist/refunds/preflight?payment=abc:1&amount=1`, {
@@ -203,7 +324,7 @@ describe("GET /links/:id/refunds/preflight", () => {
   });
 
   it("returns 404 for another seller's link", async () => {
-    process.env.REFUNDS_ENABLED = "1";
+    setRefunds(true);
     const { container, app } = appFor();
     const token = await tokenFor(container.auth.session, other.id);
     const res = await app.request(query, { headers: { authorization: `Bearer ${token}` } });
@@ -216,7 +337,7 @@ describe("GET /links/:id/refunds/preflight", () => {
   }
 
   it("returns the destination and the computed memo flag", async () => {
-    process.env.REFUNDS_ENABLED = "1";
+    setRefunds(true);
     const container = fakeContainer();
     stubPreflight(container, async () => ({ ok: true, destination: "GBUYER", memoRequired: true }));
     const app = linkRoutes(container, async (_c, next) => next());
@@ -227,7 +348,7 @@ describe("GET /links/:id/refunds/preflight", () => {
   });
 
   it("returns 422 refund_destination_cannot_receive when the buyer cannot receive", async () => {
-    process.env.REFUNDS_ENABLED = "1";
+    setRefunds(true);
     const container = fakeContainer();
     stubPreflight(container, async () => ({
       ok: false,
@@ -243,6 +364,101 @@ describe("GET /links/:id/refunds/preflight", () => {
       reason: "no_trustline",
       message: "The buyer's account can't hold this asset. Ask them to add the required trustline or provide another address.",
     });
+  });
+});
+
+describe("POST /links/:id/refunds/:refundId/submit", () => {
+  afterEach(() => setRefunds(false));
+
+  const path = `/${ownedLink.id}/refunds/rfd_1/submit`;
+
+  function appFor(container = fakeContainer()) {
+    return { container, app: linkRoutes(container, async (_c, next) => next()) };
+  }
+
+  it("returns 501 refunds_disabled while the flag is off", async () => {
+    setRefunds(false);
+    const res = await appFor().app.request(path, { method: "POST", body: JSON.stringify({ signedXdr: "x" }) });
+    expect(res.status).toBe(501);
+    expect(await res.json()).toEqual({ error: "refunds_disabled" });
+  });
+
+  it("returns 401 when the caller is unauthenticated", async () => {
+    setRefunds(true);
+    const res = await appFor().app.request(path, { method: "POST", body: JSON.stringify({ signedXdr: "x" }) });
+    expect(res.status).toBe(401);
+  });
+
+  it("returns 404 for another seller's link", async () => {
+    setRefunds(true);
+    const { container, app } = appFor();
+    const token = await tokenFor(container.auth.session, other.id);
+    const res = await app.request(path, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ signedXdr: "x" }),
+    });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "not_found" });
+  });
+
+  it("rejects a body without a signed XDR", async () => {
+    setRefunds(true);
+    const { container, app } = appFor();
+    const token = await tokenFor(container.auth.session, owner.id);
+    const res = await app.request(path, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ signedXdr: "" }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("passes the signed XDR to the service and returns its hash", async () => {
+    setRefunds(true);
+    const { container, app } = appFor();
+    const token = await tokenFor(container.auth.session, owner.id);
+    const res = await app.request(path, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ signedXdr: "signed-xdr" }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ txHash: "tx_refund" });
+  });
+
+  it.each([
+    ["unknown", 202],
+    ["replayed", 200],
+  ] as const)("answers an %s outcome with %i", async (outcome, status) => {
+    setRefunds(true);
+    const container = fakeContainer();
+    (container.service as { submitRefund: unknown }).submitRefund = async () => ({ txHash: "tx_refund", outcome });
+    const { app } = appFor(container);
+    const token = await tokenFor(container.auth.session, owner.id);
+    const res = await app.request(path, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ signedXdr: "signed-xdr" }),
+    });
+    expect(res.status).toBe(status);
+  });
+
+  it("passes a refusal on as a code with its details", async () => {
+    setRefunds(true);
+    const container = fakeContainer();
+    (container.service as { submitRefund: unknown }).submitRefund = async () => {
+      throw new HttpError(409, "payment_rejected", { reason: "insufficient_balance" });
+    };
+    const { app } = appFor(container);
+    const token = await tokenFor(container.auth.session, owner.id);
+    const res = await app.request(path, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ signedXdr: "signed-xdr" }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ error: "payment_rejected", reason: "insufficient_balance" });
   });
 });
 
@@ -277,6 +493,132 @@ describe("POST /links/:id/cancel — ownership", () => {
       headers: { authorization: `Bearer ${token}` },
     });
     expect(res.status).toBe(200);
+  });
+});
+
+const testPayment: LinkPaymentRecord = {
+  linkId: ownedLink.id,
+  txHash: "a".repeat(64),
+  operationId: "12345",
+  payer: "GBUYER",
+  amount: "10",
+  asset: ownedLink.asset,
+  ledger: 42,
+  createdAt: 1_700_000_000_000,
+};
+
+const testRefund: Refund = {
+  id: "rfd_1",
+  linkId: ownedLink.id,
+  sellerId: owner.id,
+  paymentTxHash: testPayment.txHash,
+  paymentOperationId: testPayment.operationId,
+  destination: "GBUYER",
+  destinationMuxedId: null,
+  memo: null,
+  memoType: null,
+  amount: "10",
+  asset: ownedLink.asset,
+  status: "confirmed",
+  unsignedTxHash: null,
+  txHash: "b".repeat(64),
+  failureReason: null,
+  createdAt: 1_700_000_000_000,
+  updatedAt: 1_700_000_000_001,
+};
+
+describe("refund read routes", () => {
+  afterEach(() => setRefunds(false));
+
+  it("GET /links attaches a refund summary to paid links", async () => {
+    setRefunds(true);
+    const container = fakeContainer();
+    const paid = { ...ownedLink, status: "paid" as const, paidAmount: "10" };
+    container.service.listLinks = async () => [paid];
+    container.links.listPaymentsForLink = async () => [testPayment];
+    container.service.listLinkRefunds = async () => [testRefund];
+    const app = linkRoutes(container, async (_c, next) => next());
+    const token = await tokenFor(container.auth.session, owner.id);
+
+    const res = await app.request("/", { headers: { authorization: `Bearer ${token}` } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { links: Array<Record<string, unknown>> };
+    expect(body.links[0]!.refundSummary).toEqual({
+      refundedAmount: "10",
+      pendingAmount: "0",
+      fullyRefunded: true,
+    });
+  });
+
+  it("GET /links/:id/payments returns the link's recorded payments", async () => {
+    setRefunds(true);
+    const container = fakeContainer();
+    container.links.listPaymentsForLink = async () => [testPayment];
+    const app = linkRoutes(container, async (_c, next) => next());
+    const token = await tokenFor(container.auth.session, owner.id);
+
+    const res = await app.request(`/${ownedLink.id}/payments`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { payments: Array<Record<string, unknown>> };
+    expect(body.payments).toEqual([
+      {
+        linkId: ownedLink.id,
+        txHash: testPayment.txHash,
+        operationId: "12345",
+        payer: "GBUYER",
+        amount: "10",
+        asset: ownedLink.asset,
+        ledger: 42,
+        createdAt: testPayment.createdAt,
+      },
+    ]);
+  });
+
+  it("GET /links/:id/payments hides another seller's payments", async () => {
+    setRefunds(true);
+    const container = fakeContainer();
+    const app = linkRoutes(container, async (_c, next) => next());
+    const token = await tokenFor(container.auth.session, other.id);
+
+    const res = await app.request(`/${ownedLink.id}/payments`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it("GET /links/:id/payments is gated with the rest of refunds", async () => {
+    setRefunds(false);
+    const app = linkRoutes(fakeContainer(), async (_c, next) => next());
+    const res = await app.request(`/${ownedLink.id}/payments`);
+    expect(res.status).toBe(501);
+    expect(await res.json()).toEqual({ error: "refunds_disabled" });
+  });
+
+  it("GET /links/:id/refunds returns the refunds and their summary", async () => {
+    setRefunds(true);
+    const container = fakeContainer();
+    container.links.listPaymentsForLink = async () => [testPayment];
+    container.service.listLinkRefunds = async () => [testRefund];
+    const app = linkRoutes(container, async (_c, next) => next());
+    const token = await tokenFor(container.auth.session, owner.id);
+
+    const res = await app.request(`/${ownedLink.id}/refunds`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { refunds: Refund[]; summary: Record<string, unknown> };
+    expect(body.refunds).toEqual([testRefund]);
+    expect(body.summary).toEqual({ refundedAmount: "10", pendingAmount: "0", fullyRefunded: true });
+  });
+
+  it("GET /links/:id/refunds is gated too", async () => {
+    setRefunds(false);
+    const app = linkRoutes(fakeContainer(), async (_c, next) => next());
+    const res = await app.request(`/${ownedLink.id}/refunds`);
+    expect(res.status).toBe(501);
+    expect(await res.json()).toEqual({ error: "refunds_disabled" });
   });
 });
 

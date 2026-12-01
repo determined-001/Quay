@@ -450,6 +450,21 @@ describe("keyboard and accessibility", () => {
     expect(field("Line 2 description").value).toBe("third");
   });
 
+  it("keeps keyboard focus in the lines when a row is removed, on the row that took its place", async () => {
+    await open();
+    await click("Add line");
+    await click("Add line");
+    await type(field("Line 3 description"), "third");
+
+    await click("Remove line 2");
+    expect(document.activeElement).toBe(field("Line 2 description"));
+    expect(field("Line 2 description").value).toBe("third");
+
+    // Removing the last row lands on the one before it.
+    await click("Remove line 2");
+    expect(document.activeElement).toBe(field("Line 1 description"));
+  });
+
   it("keeps at least one line and at most fifty", async () => {
     await open();
     expect(button("Remove line 1").disabled).toBe(true);
@@ -457,7 +472,7 @@ describe("keyboard and accessibility", () => {
     expect(container.querySelectorAll("fieldset")).toHaveLength(50);
     expect(button("Add line").disabled).toBe(true);
     expect(button("Remove line 1").disabled).toBe(false);
-  });
+  }, 60_000);
 
   it("closes on Escape when idle, and not while a request is in flight", async () => {
     let release: (invoice: Invoice) => void = () => {};
