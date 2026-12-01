@@ -52,6 +52,7 @@ beforeAll(async () => {
         return counter.next(sellerId);
       },
     },
+    pdf: { webUrl: "https://quay.example/", network: "testnet" },
     now: () => Date.now() + clock.offset,
   });
   const pass = async (_c: unknown, next: () => Promise<void>) => next();
@@ -146,6 +147,7 @@ const SELLER_ROUTES: Array<[string, string, unknown?]> = [
   ["DELETE", ""],
   ["POST", "/issue"],
   ["POST", "/void"],
+  ["GET", "/pdf"],
 ];
 
 describe("invoice lifecycle", () => {
@@ -222,6 +224,55 @@ describe("invoice lifecycle", () => {
     const created = await draft();
     expect((await call("DELETE", `/${created.id}`)).status).toBe(204);
     expect((await call("GET", `/${created.id}`)).status).toBe(404);
+  });
+});
+
+describe("the invoice PDF (issue 4.69)", () => {
+  const rawPdf = (id: string, auth: string | null = token) =>
+    app.request(`/invoices/${id}/pdf`, { headers: auth === null ? {} : { authorization: `Bearer ${auth}` } });
+
+  it("downloads an issued invoice as a PDF and records one audited read of the name and address", async () => {
+    const inv = await issued();
+    audit.length = 0;
+    const res = await rawPdf(inv.id);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/pdf");
+    expect(res.headers.get("content-disposition")).toBe(`attachment; filename="${inv.number}.pdf"`);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    const bytes = Buffer.from(await res.arrayBuffer());
+    expect(bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    expect(audit.map((e) => [e.action, e.fields])).toEqual([["invoice.client.read", ["client_name", "client_address"]]]);
+    expect(JSON.stringify(audit)).not.toContain(ADDRESS);
+  });
+
+  it("audits only the name when the client has no address", async () => {
+    const inv = await issued({ clientAddress: undefined });
+    audit.length = 0;
+    expect((await rawPdf(inv.id)).status).toBe(200);
+    expect(audit.map((e) => e.fields)).toEqual([["client_name"]]);
+  });
+
+  it("refuses a draft with 409 invoice_not_issued and records no read", async () => {
+    const created = await draft();
+    audit.length = 0;
+    const res = await call("GET", `/${created.id}/pdf`);
+    expect(res.status).toBe(409);
+    expect(res.json).toEqual({ error: "invoice_not_issued" });
+    expect(audit).toEqual([]);
+  });
+
+  it("is 404 for another seller's invoice, with no read recorded", async () => {
+    const inv = await issued();
+    audit.length = 0;
+    const res = await rawPdf(inv.id, otherToken);
+    expect(res.status).toBe(404);
+    expect(audit).toEqual([]);
+  });
+
+  it("takes invoices:read, so a read-only key downloads it", async () => {
+    const inv = await issued();
+    const key = await mintKey(["invoices:read"]);
+    expect((await rawPdf(inv.id, key)).status).toBe(200);
   });
 });
 

@@ -12,6 +12,7 @@ import {
   type UpdateInvoiceBody,
 } from "@checkout/core";
 import type { InvoicePageCursor, InvoiceRepository, StoredInvoice, StoredInvoicePatch } from "../repos/invoices";
+import type { InvoicePdfView } from "./invoice-pdf";
 import { newId } from "./ids";
 import { HttpError, type LinkService } from "./link-service";
 import { decryptSecret, encryptSecret } from "./secret-crypto";
@@ -77,6 +78,8 @@ export class InvoiceService {
       sellers: Pick<SellerRepository, "findById">;
       linkService: Pick<LinkService, "createLink" | "cancelLink" | "assertSellerCanReceive">;
       numbers: InvoiceNumberAllocator;
+      /** Where an invoice PDF points the client to pay: the web app's origin, and the network the invoice is payable on. */
+      pdf: { webUrl: string; network: InvoicePdfView["network"] };
       now?: () => number;
     },
   ) {}
@@ -242,6 +245,34 @@ export class InvoiceService {
     }
     const voided = await this.deps.invoices.update(id, { state: "void" }, this.now());
     return this.view(voided ?? { ...invoice, state: "void" });
+  }
+
+  /**
+   * What the PDF of an issued invoice is drawn from. A draft has no number and
+   * no link and is not rendered: 409 `invoice_not_issued`. Seller scoped like
+   * every other read. It decrypts nothing but the address, the one client field
+   * the PDF prints (the email is never printed).
+   */
+  async pdfView(sellerId: string, id: string): Promise<InvoicePdfView> {
+    const invoice = await this.owned(sellerId, id);
+    if (invoice.state === "draft" || invoice.number === null || invoice.linkId === null || invoice.issuedAt === null) {
+      throw new HttpError(409, "invoice_not_issued");
+    }
+    const seller = await this.deps.sellers.findById(sellerId);
+    return {
+      number: invoice.number,
+      sellerName: seller?.name ?? "",
+      clientName: invoice.clientName,
+      clientAddress: invoice.clientAddressEncrypted === null ? null : decryptSecret(invoice.clientAddressEncrypted),
+      lineItems: invoice.lineItems,
+      total: invoice.total,
+      assetCode: invoice.assetCode,
+      issuedAt: invoice.issuedAt,
+      dueAt: invoice.dueAt,
+      status: invoiceStatus(invoice, await this.linkStatus(invoice), this.now()),
+      payUrl: `${this.deps.pdf.webUrl.replace(/\/+$/, "")}/pay/${encodeURIComponent(invoice.linkId)}`,
+      network: this.deps.pdf.network,
+    };
   }
 
   async get(sellerId: string, id: string): Promise<InvoiceView> {

@@ -55,13 +55,13 @@ The **inactivity sweep** runs daily when `KYC_RETENTION_DAYS` is greater than 0 
 
 ### Client Personal Data on Invoices
 
-> **Behind `INVOICES_ENABLED`:** the `invoices` table and routes are on `dev` and do nothing until the flag is on (off by default on a public network). The invoice PDF (`GET /invoices/:id/pdf`) is still planned.
+> **Behind `INVOICES_ENABLED`:** the `invoices` table and routes are on `dev` and do nothing until the flag is on (off by default on a public network).
 
 Invoices add personal data about third parties who are not registered Quay users: the seller's clients (`invoices.client_name`, `invoices.client_email_encrypted`, `invoices.client_address_encrypted`).
 
-- **Public visibility:** The public invoice page (`GET /invoices/:id/public`) displays the client's name to anyone holding the invoice link. Client email and client address are **never** shown publicly; they are omitted from the public endpoint's whitelist response. Both are returned to the owning seller by the authenticated invoice routes (another seller gets a 404), and the address will be printed on the downloadable invoice PDF (`GET /invoices/:id/pdf`, `invoices:read`, planned).
+- **Public visibility:** The public invoice page (`GET /invoices/:id/public`) displays the client's name to anyone holding the invoice link. Client email and client address are **never** shown publicly; they are omitted from the public endpoint's whitelist response. Both are returned to the owning seller by the authenticated invoice routes (another seller gets a 404), and the address is printed on the downloadable invoice PDF (`GET /invoices/:id/pdf`, `invoices:read`). The email is never printed.
 - **Encryption at rest:** Client email and address are encrypted at rest using AES-256-GCM via `encryptSecret` with `WEBHOOK_SECRET_ENCRYPTION_KEY`. The copy of a `POST /invoices` response kept for 24 hours for `Idempotency-Key` replay is encrypted the same way.
-- **Access log:** Every invoice response that carries the client's name, email or address to the seller is recorded in the PII access log (`pii_audit`) as `invoice.client.write` (create or edit) or `invoice.client.read` (read, list, issue, void), with field names only, never values. The public invoice view decrypts nothing and records nothing.
+- **Access log:** Every invoice response that carries the client's name, email or address to the seller is recorded in the PII access log (`pii_audit`) as `invoice.client.write` (create or edit) or `invoice.client.read` (read, list, issue, void, and a PDF download, which records the name and the address), with field names only, never values. The public invoice view decrypts nothing and records nothing.
 - **Retention and erasure behaviour:** Erasing a seller's profile (`DELETE /seller/profile`, issue 4.28) and the daily inactivity sweep delete the seller's profile, KYC records, disclosure history, consents, and anchor sessions. They **do not** delete invoices or remove client personal data. Invoices are retained indefinitely as statutory accounting and tax records alongside payment links and on-chain ledger records. Because seller erasure does not purge client personal data, [issue #616](https://github.com/determined-001/Quay/issues/616) tracks client-specific erasure workflows.
 
 ---

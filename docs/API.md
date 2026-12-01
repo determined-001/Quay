@@ -54,7 +54,7 @@ Privilege escalation is prevented: an API key can only mint keys whose scopes ar
 | --- | --- | --- | --- |
 | `links:read` | Read payment links, details, quotes, and export CSVs | `GET /links/export/csv`<br>`GET /links/:id/detail`<br>`GET /links/:id/offramp-preview`<br>`GET /links/:id/offramp-requirements`<br>`GET /links/:id/cash-out/quote` | Yes |
 | `links:write` | Mutate and cancel payment links | `POST /links/:id/cancel` | Yes |
-| `invoices:read` | Read invoices: list with status filters and view details. Every `/invoices` route answers 501 unless `INVOICES_ENABLED` is on. Downloading the invoice PDF is *(planned)* | `GET /invoices`<br>`GET /invoices/:id`<br>`GET /invoices/:id/pdf` *(planned)* | Yes |
+| `invoices:read` | Read invoices: list with status filters, view details and download the invoice PDF. Every `/invoices` route answers 501 unless `INVOICES_ENABLED` is on | `GET /invoices`<br>`GET /invoices/:id`<br>`GET /invoices/:id/pdf` | Yes |
 | `invoices:write` | Create drafts, update drafts, delete drafts, issue invoices, and void invoices (behind `INVOICES_ENABLED`) | `POST /invoices`<br>`PATCH /invoices/:id`<br>`DELETE /invoices/:id`<br>`POST /invoices/:id/issue`<br>`POST /invoices/:id/void` | Yes |
 | `webhooks:manage` | Register, list, delete and rotate webhooks, and read or replay deliveries | every `/webhooks` route: `POST /webhooks`<br>`GET /webhooks`<br>`DELETE /webhooks/:id`<br>`POST /webhooks/:id/rotate-secret`<br>`GET /webhooks/:id/deliveries`<br>`POST /webhooks/deliveries/:id/replay` | Yes |
 | `api-keys:manage` | Create, list, and revoke API keys | `POST /api-keys`<br>`GET /api-keys`<br>`DELETE /api-keys/:id` | No (opt-in) |
@@ -1103,7 +1103,7 @@ have expired.
 
 ## Invoices
 
-> **Behind `INVOICES_ENABLED`:** the `/invoices` routes below are on `dev` and answer 501 `invoices_disabled` unless the flag is on (it is off by default on a public network and on by default on testnet and local development). Downloading an invoice as a PDF (`GET /invoices/:id/pdf`) is still *(planned)*.
+> **Behind `INVOICES_ENABLED`:** the `/invoices` routes below are on `dev` and answer 501 `invoices_disabled` unless the flag is on (it is off by default on a public network and on by default on testnet and local development). Invoices can be downloaded as a PDF with `GET /invoices/:id/pdf`.
 
 Invoices allow merchants to bill clients with itemized line items, due dates, and
 sequential invoice numbers (`INV-0001`, `INV-0002`). When an invoice is issued,
@@ -1152,7 +1152,7 @@ Invoices record client details:
   (create, edit, issue, void, read and list responses), and each such response is recorded in the
   PII access log as `invoice.client.write` or `invoice.client.read` (field names only, never
   values). A response stored for `Idempotency-Key` replay is encrypted too. The client address is
-  also printed in authorized PDF downloads (`GET /invoices/:id/pdf`, *planned*).
+  also printed in authorized PDF downloads (`GET /invoices/:id/pdf`), which are recorded as one `invoice.client.read`.
 - Invoices are accounting records and are retained indefinitely; erasing a seller profile
   (`DELETE /seller/profile`) does **not** erase invoice records or client data. See [`PRIVACY.md`](PRIVACY.md).
 
@@ -1464,7 +1464,7 @@ Exactly these fields, nothing else: no id, seller id, client email, client addre
 
 ---
 
-## `GET /invoices/:id/pdf` *(planned)*
+## `GET /invoices/:id/pdf`
 
 **Requires auth** and the `invoices:read` scope. Downloads the issued invoice as an
 `application/pdf` document.
@@ -1474,9 +1474,17 @@ decrypts and prints the client's billing address.
 
 Draft invoices cannot be rendered as PDF (returns `409 invoice_not_issued`).
 
+Only the seller's own invoice; a read-only key (`invoices:read`) is enough. The PDF prints the
+seller's name, the client's name and address (never the email), the line items, the exact total, the
+due date, whether it is paid (or void), the asset and network, and, while it can still be paid, a
+link to `/pay/:linkId` on the web app (the first `CORS_ORIGINS` entry). On testnet it carries a
+"TESTNET - no real money" notice. Text is drawn with the PDF's built-in Helvetica: characters
+that font does not cover may not be drawn. The route takes the strict rate limit.
+
 **Headers**
 - `Content-Type: application/pdf`
 - `Content-Disposition: attachment; filename="INV-0001.pdf"`
+- `Cache-Control: private, no-store`
 
 **200** — binary PDF buffer starting with `%PDF-`.
 

@@ -5,6 +5,7 @@ import { decodeInvoiceCursor, INVOICE_PAGE_MAX, type InvoiceService } from "../s
 import { HttpError } from "../services/link-service";
 import { auditActor } from "../services/pii-audit";
 import { buildAuthMiddleware, requireScope, type AuthVariables } from "../middleware/auth";
+import { renderInvoicePdf } from "../services/invoice-pdf";
 import { idempotency } from "../middleware/idempotency";
 import { INVOICES_DISABLED_BODY, requireInvoices } from "../middleware/require-invoices";
 
@@ -120,6 +121,30 @@ export function invoiceRoutes(
       const invoice = await service.get(ctx.get("seller").id, ctx.req.param("id"));
       await auditRead(ctx, invoice);
       return ctx.json({ invoice });
+    } catch (err) {
+      return fail(ctx, err);
+    }
+  });
+
+  // The invoice as a PDF, for the seller. It prints the client's name and
+  // address, so it is an audited read; the email is never printed. Rendering
+  // costs CPU, so it takes the strict limit.
+  app.get("/:id/pdf", limits.strict, auth, read, async (ctx) => {
+    try {
+      const view = await service.pdfView(ctx.get("seller").id, ctx.req.param("id"));
+      const pdf = await renderInvoicePdf(view);
+      await c.piiAudit?.record({
+        ...auditActor(ctx),
+        action: "invoice.client.read",
+        fields: view.clientAddress === null ? ["client_name"] : ["client_name", "client_address"],
+      });
+      return ctx.body(new Uint8Array(pdf), 200, {
+        "content-type": "application/pdf",
+        // The number is INV- and digits, so it is safe in a header.
+        "content-disposition": `attachment; filename="${view.number}.pdf"`,
+        "cache-control": "private, no-store",
+        "x-content-type-options": "nosniff",
+      });
     } catch (err) {
       return fail(ctx, err);
     }

@@ -407,6 +407,8 @@ export async function createContainer(): Promise<Container> {
     linkService: service,
     // One atomic statement per number (issue 4.68): two concurrent issues cannot get the same one.
     numbers: new DrizzleInvoiceCounterRepository(db),
+    // The web app's origin (the first CORS origin) is where the PDF sends the client to pay.
+    pdf: { webUrl: env.corsOrigins[0] ?? "http://localhost:3000", network: env.network },
   });
 
   const loop = new WatcherLoop({
