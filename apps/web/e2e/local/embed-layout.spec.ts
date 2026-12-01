@@ -16,6 +16,9 @@ const BUYER = "GB4UZMDW2P4WITZ3DFPFIU6B7NRHBDDP5UQ2BUENI3LJQOX2YC2U7FJB";
 const EURC_ISSUER = "GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2";
 
 test.use({ viewport: VIEWPORT });
+// The first visit compiles the wallet kit under `next dev`; the default 60 s is
+// tight on a cold runner.
+test.describe.configure({ timeout: 150_000 });
 
 async function stubFreighter(page: Page) {
   await page.addInitScript((address) => {
