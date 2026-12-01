@@ -32,6 +32,14 @@ function collectMarkdownFiles(dir) {
 const allFiles = [...DOCS_ROOT_FILES, ...collectMarkdownFiles('docs')];
 const HOST_PATTERN = /https?:\/\/[a-zA-Z0-9.-]+(?:\.onrender\.com|\.vercel\.app)[^\s)\]">]*/g;
 
+// Hosts the docs name only to say they are gone (the RUNBOOK's migration
+// table, old errors in STATUS.md). A clickable link to one still fails, in the
+// lychee step.
+const RETIRED_HOSTS = new Set([
+  // The testnet API, suspended by its host (HTTP 503).
+  'quay-api.onrender.com',
+]);
+
 const foundUrls = new Set();
 for (const file of allFiles) {
   try {
@@ -39,7 +47,8 @@ for (const file of allFiles) {
     let match;
     while ((match = HOST_PATTERN.exec(content)) !== null) {
       const cleanUrl = match[0].replace(/[`'".,;:)<>]+$/, '');
-      foundUrls.add(cleanUrl);
+      const host = cleanUrl.split('/')[2].toLowerCase();
+      if (!RETIRED_HOSTS.has(host)) foundUrls.add(cleanUrl);
     }
   } catch {
     // Skip if file doesn't exist

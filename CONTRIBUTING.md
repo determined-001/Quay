@@ -289,7 +289,7 @@ lychee --config lychee.toml README.md CONTRIBUTING.md SECURITY.md MAINTAINER.md 
 node scripts/check-project-hosts.mjs
 ```
 
-**Adding an exclusion**: If a URL is a placeholder (such as an example domain or environment variable), returns non-200 by design when queried without parameters (like friendbot), or blocks automated bots/rate-limits CI, add a regex pattern to the `exclude` list in [`lychee.toml`](lychee.toml) along with a comment explaining why.
+**Adding an exclusion**: If a URL is a placeholder (such as an example domain or environment variable), returns non-200 by design when queried without parameters (like friendbot), or blocks automated bots/rate-limits CI, add a regex pattern to the `exclude` list in [`lychee.toml`](lychee.toml) along with a comment explaining why. The host check does not read `lychee.toml`: a project host that the docs name only to say it is retired goes in `RETIRED_HOSTS` in [`scripts/check-project-hosts.mjs`](scripts/check-project-hosts.mjs).
 
 ---
 
