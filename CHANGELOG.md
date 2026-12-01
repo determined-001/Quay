@@ -97,11 +97,12 @@ docs:check-env-docs` keeps it in step with the code.
   checkout (issue 5.49). The embed layout is tighter so the choice and the pay
   button fit 440x680.
 
-- With path payments enabled (off in production), the wallet button first lists
-  the other assets the buyer holds, with each quote's "about" and "at most"
-  figures and a countdown (issue 5.47). **Those assets cannot be paid yet:**
-  choosing one says so and signs nothing until the transaction builder (issue
-  5.48) lands. Only the link asset is payable, and the QR code always pays it.
+- Checkout shows the buyer the other assets they could pay with when path
+  payments are enabled (issue 5.47): the link asset first, then each quote with
+  its "about" and "at most" figures and a countdown, re-quoting when the quote
+  expires. **Choosing another asset is not payable yet**: paying with one says
+  so and names the link asset to use instead, until the path payment itself is
+  built (5.48). The QR code still pays in the link asset.
 
 - The network a deployment settles on is now stated on the checkout masthead,
   the dashboard, the link detail header and the demo page: `Mainnet`, or
@@ -158,6 +159,9 @@ docs:check-env-docs` keeps it in step with the code.
 
 ### Changed
 
+- **Uptime checks and `pnpm e2e:live` now default to mainnet only.** Testnet is
+  checked only when `UPTIME_TESTNET_API_URL` (or `UPTIME_API_URL`) is set, the
+  README badges read the mainnet checks, and a cold API gets one 60 s retry.
 - **Documentation updated for mainnet dashboard and retired testnet API**:
   updated `docs/PROPOSAL.md` to point the live demo at the mainnet dashboard
   with payments marked real and cash-out directed to local testnet, updated
