@@ -6,17 +6,15 @@
 //
 // No external monitoring service required: this is the whole check.
 //
-// Environments: testnet is always checked, using the same env vars and target
-// ids (`api` / `web` / `synthetic`) this script has always used — existing
-// history and badge files keep working with no migration. Mainnet is checked
-// only once UPTIME_MAINNET_API_URL is actually set (a repo Actions variable,
-// see docs/RUNBOOK.md): unlike testnet there is no default of any kind, on
-// purpose — render.mainnet.yaml's own guidance is that a default here would
-// silently mean "the testnet sandbox", and a mainnet outage that goes
-// unreported because the checker quietly monitored the wrong service is worse
-// than one that's honestly unconfigured. Mainnet's targets are prefixed
-// (`mainnet-api` / `mainnet-web` / `mainnet-synthetic`) so they get their own
-// history series and never collide with testnet's.
+// Environments: each is checked only once its API URL is set (a repo Actions
+// variable, see docs/RUNBOOK.md). Neither has a default, on purpose: a guessed
+// URL is how the badges came to measure a retired service, and a mainnet outage
+// that goes unreported because the checker quietly watched the wrong service is
+// worse than one that is honestly unconfigured. Testnet keeps the target ids
+// (`api` / `web` / `synthetic`) this script has always used; mainnet's are
+// prefixed (`mainnet-api` / `mainnet-web` / `mainnet-synthetic`) so the two
+// never share a history series. A target that has not been checked for
+// HISTORY_DAYS is dropped from the state file.
 //
 // `mainnet-synthetic` is a READ-ONLY authenticated probe (issue 8.27 / #526):
 // `GET /links?limit=1` with a key scoped to `links:read` only, so every run
@@ -313,6 +311,18 @@ function emptyTargetState() {
   return { consecutiveFailures: 0, lastStatus: null, lastCheckedAt: null, today: null, history: [] };
 }
 
+/**
+ * Drops targets nobody has checked for HISTORY_DAYS (issue 8.26). History is
+ * otherwise trimmed only when a target is checked, so a retired one (the old
+ * testnet `api` / `web` / `synthetic` rows) would stay in the file forever.
+ */
+export function pruneStaleTargets(state, now = Date.now()) {
+  const cutoff = now - HISTORY_DAYS * 24 * 60 * 60 * 1000;
+  for (const [id, t] of Object.entries(state.targets)) {
+    if (!(Date.parse(t.lastCheckedAt) >= cutoff)) delete state.targets[id];
+  }
+}
+
 /** Mutates `state.targets[id]` with this run's result; returns { justFailed, justRecovered }. */
 export function recordResult(state, id, ok, message) {
   const t = (state.targets[id] ??= emptyTargetState());
@@ -422,6 +432,10 @@ async function main() {
   const state = await loadState();
   const events = [];
 
+  if (targets.length === 0) {
+    console.log("[uptime] no environment configured: set UPTIME_MAINNET_API_URL. Nothing was checked.");
+  }
+
   for (const target of targets) {
     const { outcome, message } = await evaluateTarget(target);
     if (outcome === "not-configured") {
@@ -436,6 +450,8 @@ async function main() {
     if (justFailed) events.push({ type: "failed", target });
     if (justRecovered) events.push({ type: "recovered", target });
   }
+
+  pruneStaleTargets(state);
 
   await mkdir(dirname(statePath), { recursive: true });
   await writeFile(statePath, JSON.stringify(state, null, 2) + "\n");

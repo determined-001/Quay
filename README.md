@@ -285,7 +285,7 @@ pnpm typecheck      # all packages
 pnpm test           # every package's test suite, via turbo
 pnpm test:coverage  # the same tests, with the CI coverage gate applied
 pnpm build          # builds the web app
-pnpm sweep          # pre-release check: uptime + synthetic checks against the live deployment
+pnpm sweep          # pre-release check: live E2E, plus uptime checks for the UPTIME_*_API_URL you set
 ```
 
 **Coverage gating.** `pnpm test:coverage` fails if any package drops below the

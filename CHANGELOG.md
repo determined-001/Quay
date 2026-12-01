@@ -147,6 +147,9 @@ docs:check-env-docs` keeps it in step with the code.
 
 ### Changed
 
+- **Uptime checks and `pnpm e2e:live` now default to mainnet only.** Testnet is
+  checked only when `UPTIME_TESTNET_API_URL` (or `UPTIME_API_URL`) is set, the
+  README badges read the mainnet checks, and a cold API gets one 60 s retry.
 - **Documentation updated for mainnet dashboard and retired testnet API**:
   updated `docs/PROPOSAL.md` to point the live demo at the mainnet dashboard
   with payments marked real and cash-out directed to local testnet, updated

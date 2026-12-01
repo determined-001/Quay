@@ -7,6 +7,7 @@ import {
   checkAuthProbe,
   checkSyntheticLink,
   evaluateTarget,
+  pruneStaleTargets,
   recordResult,
   renderStatusMd,
   uptimePct,
@@ -463,5 +464,24 @@ describe("history persistence across runs (issue 8.26)", () => {
     recordResult(state, "api", true, null);
     expect(state.targets["api"].today.up).toBe(2);
     expect(state.targets["api"].today.down).toBe(0);
+  });
+});
+
+describe("old testnet rows age out (issue 8.26)", () => {
+  const now = Date.parse("2027-04-01T00:00:00Z");
+  const daysAgo = (n: number) => new Date(now - n * 24 * 60 * 60 * 1000).toISOString();
+
+  it("drops a target unchecked for more than 90 days and keeps the rest", () => {
+    const state = {
+      targets: {
+        api: { lastCheckedAt: daysAgo(91), history: [] },
+        web: { lastCheckedAt: daysAgo(89), history: [] },
+        "mainnet-api": { lastCheckedAt: daysAgo(0), history: [] },
+      },
+    };
+
+    pruneStaleTargets(state, now);
+
+    expect(Object.keys(state.targets)).toEqual(["web", "mainnet-api"]);
   });
 });

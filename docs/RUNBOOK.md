@@ -262,7 +262,11 @@ for an unmonitored mainnet (issue 8.8).
 **Testnet is opt-in** with no hardcoded fallback URLs (issue 8.26). It is checked
 only when configured via `UPTIME_TESTNET_API_URL` (or the legacy `UPTIME_API_URL`)
 and `UPTIME_TESTNET_WEB_URL` (or legacy `UPTIME_WEB_URL`). When unset, the testnet
-environment is skipped rather than checked against retired endpoints.
+environment is skipped rather than checked against retired endpoints. Set them
+as repository **Variables**, like the mainnet ones below. The old unprefixed
+`api` / `web` / `synthetic` history rows leave `docs/STATUS.md` as soon as
+testnet is unconfigured, and are dropped from `docs/uptime-state.json` 90 days
+after their last check.
 
 **README status badges track mainnet production** (`uptime-badge-mainnet-api.json`,
 `uptime-badge-mainnet-web.json`, `uptime-badge-mainnet-synthetic.json`).
@@ -283,7 +287,7 @@ variables → Actions → Variables — they're plain hostnames, not secrets):
 | Variable | Required | What it does |
 |---|---|---|
 | `UPTIME_MAINNET_API_URL` | **set this once `quay-api-mainnet` exists** | e.g. `https://quay-api-mainnet.onrender.com` (`render.mainnet.yaml`'s `quay-api-mainnet`). Unset means mainnet is skipped entirely, not silently checked against the testnet URL. |
-| `UPTIME_MAINNET_WEB_URL` | optional | Only set this if a dedicated mainnet web deployment exists. `render.mainnet.yaml` declares no web service today, so leave unset until one does. |
+| `UPTIME_MAINNET_WEB_URL` | **set this: the README web badge reads it** | `https://quay-web.vercel.app`, which serves the mainnet app. Unset means no mainnet web check, and the README's web badge has no data. |
 | `UPTIME_MAINNET_SYNTHETIC_CHECK` | optional, default off | Set to `1` to also POST a throwaway `/links` synthetic **write** check against mainnet, same as testnet already does. Left off by default: it would write a real row into the production database on every successful run. When on, it reports under `mainnet-synthetic-write` so its history never mixes with the read probe's. It reuses `UPTIME_MAINNET_API_KEY`, which then needs `links:read` **and** `links:write` (plus the ability to cancel) — see the key procedure below. |
 
 `UPTIME_MAINNET_API_KEY` is a repository **secret**, not a variable. Create it
@@ -312,8 +316,8 @@ badge for a credential nobody had created. A key that *is* configured but
 rejected with `401` is a real failure: the key was revoked, lost its
 `links:read` scope, or belongs to another environment.
 
-Both environments are watched at once, on the same schedule, with separate
-history series — a green testnet can never stand in for an unmonitored mainnet.
+When both environments are configured they are watched at once, on the same
+schedule, with separate history series — a green testnet can never stand in for an unmonitored mainnet.
 Testnet keeps the unprefixed target ids (`api` / `web` / `synthetic`); mainnet's
 are prefixed (`mainnet-api` / `mainnet-web` / `mainnet-synthetic` /
 `mainnet-synthetic-write`).
