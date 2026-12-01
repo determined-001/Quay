@@ -1,0 +1,1 @@
+CREATE INDEX `invoices_overdue_sweep_idx` ON `invoices` (`state`,`overdue_notified_at`,`due_at`);
