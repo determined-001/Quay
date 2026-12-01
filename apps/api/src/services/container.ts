@@ -5,6 +5,7 @@ import {
   StellarRail,
   HorizonWatcher,
   StreamingHorizonWatcher,
+  realHorizonClient,
   type HorizonStatus,
 } from "@checkout/stellar";
 import {
@@ -29,6 +30,7 @@ import type {
   OffRampPort,
   OffRampStateRepository,
   OffRampTelemetryRepository,
+  RefundRepository,
   RailPort,
   RateSourcePort,
   PrefillConsentRepository,
@@ -60,6 +62,7 @@ import {
   DrizzleKycConsentRepository,
   DrizzlePrefillConsentRepository,
   DrizzleSellerProfileRepository,
+  DrizzleRefundRepository,
 } from "../repos/index";
 import { LinkService } from "./link-service";
 import { AnchorHealth, AnchorHealthRegistry } from "./anchor-health";
@@ -121,6 +124,8 @@ export interface Container {
   /** Asks one anchor (the default when `anchorDomain` is omitted) to erase the seller's SEP-12 customer. */
   deleteAnchorCustomer?: ((customer: AnchorCustomer, anchorDomain?: string) => Promise<"deleted" | "not_found">) | null;
   telemetry: OffRampTelemetryRepository;
+  /** Refunds against a link's payments (issue 4.58). */
+  refunds: RefundRepository;
   config: { network: string; horizonUrl: string; sellerWallet: string | null; kycStatusCacheMs?: number };
   horizonStatus(): HorizonStatus;
   /** Optional SSRF guard override for webhook URLs. Tests inject a permissive
@@ -204,6 +209,7 @@ export async function createContainer(): Promise<Container> {
   const anchorSessionsRepo = new DrizzleAnchorSessionRepository(db, logger);
   const kycConsentsRepo = new DrizzleKycConsentRepository(db);
   const prefillConsentsRepo = new DrizzlePrefillConsentRepository(db);
+  const refundsRepo = new DrizzleRefundRepository(db);
   const kycKeyring = env.kycEncryptionKey
     ? parsePiiKeyring(env.kycEncryptionKey, env.kycEncryptionKeyPrevious)
     : null;
@@ -360,6 +366,16 @@ export async function createContainer(): Promise<Container> {
       ? (customer, anchorLabel) => anchorRegistry.hasLiveSession(customer, anchorLabel)
       : undefined,
     piiAudit: piiAuditService,
+    // Paying a link with another asset (issues 8.30, 4.64). The switch and the
+    // slippage are issue 8.30's settings, PATH_PAYMENTS_ENABLED and
+    // PATH_PAYMENTS_MAX_SLIPPAGE_BPS.
+    pathPayments: {
+      enabled: env.pathPaymentsEnabled,
+      maxSlippageBps: env.pathPaymentsMaxSlippageBps,
+      sourceAssets: [...env.pathPaymentsSourceAssets],
+      quoteTtlMs: env.pathQuoteTtlMs,
+      horizon: realHorizonClient(stellar.horizonUrl),
+    },
   });
 
   // A link stuck in `offramp_pending` whose job has no row in offramp_jobs was
@@ -444,6 +460,7 @@ export async function createContainer(): Promise<Container> {
         }
       : null,
     telemetry: telemetryRepo,
+    refunds: refundsRepo,
     config: { network: stellar.network, horizonUrl: stellar.horizonUrl, sellerWallet, kycStatusCacheMs: env.kycStatusCacheMs },
     horizonStatus: () => pollingWatcher.getStatus(),
     metricsToken,

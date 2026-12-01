@@ -1,6 +1,7 @@
 import { readFileSync, existsSync, statSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseQuoteTtlMs, parseSourceAssets } from "./path-payments";
 
 // Minimal dependency-free .env loader. Walks up from this file and the cwd,
 // loading the first .env it finds without overwriting already-set vars.
@@ -55,6 +56,19 @@ function num(name: string, fallback: number): number {
   const n = Number(raw);
   if (!Number.isFinite(n)) {
     throw new Error(`${name} must be a number, got "${raw}"`);
+  }
+  return n;
+}
+
+// PATH_PAYMENTS_MAX_SLIPPAGE_BPS (issue 8.30): an integer 0-1000, default 100.
+// Anything else refuses to boot, like OFFRAMP, rather than silently quoting
+// buyers a sendMax nobody chose.
+function pathPaymentsMaxSlippageBps(): number {
+  const raw = process.env.PATH_PAYMENTS_MAX_SLIPPAGE_BPS;
+  if (raw === undefined || raw.trim() === "") return 100;
+  const n = Number(raw);
+  if (!/^\d+$/.test(raw.trim()) || !Number.isInteger(n) || n < 0 || n > 1000) {
+    throw new Error(`PATH_PAYMENTS_MAX_SLIPPAGE_BPS must be an integer from 0 to 1000, got "${raw}"`);
   }
   return n;
 }
@@ -115,6 +129,18 @@ if (!OFFRAMP_PROTOCOLS.includes(offrampProtocol)) {
     `OFFRAMP_PROTOCOL must be one of ${OFFRAMP_PROTOCOLS.map((k) => `"${k}"`).join(", ")}, got "${offrampProtocol}"`,
   );
 }
+
+function parseInvoicesEnabled(net: StellarNetwork): boolean {
+  const raw = process.env.INVOICES_ENABLED;
+  if (raw === undefined || raw === "") {
+    return net !== "public";
+  }
+  if (raw !== "true" && raw !== "false") {
+    throw new Error(`INVOICES_ENABLED must be "true" or "false", got "${raw}"`);
+  }
+  return raw === "true";
+}
+const invoicesEnabled = parseInvoicesEnabled(network);
 
 // ---------------------------------------------------------------------------
 // Mainnet guardrails.
@@ -355,11 +381,39 @@ export const env = {
   // routes/test-only.ts for exactly what the synthetic payment does and does
   // not verify.
   e2eTestMode: process.env.E2E_TEST_MODE === "1",
+  // Seller-signed refunds (issue 8.29). Off unless explicitly switched on:
+  // every refund is built and signed by the seller's own wallet, and a
+  // half-built refund button on a live dashboard is a real-money risk. "1" or
+  // "true" is on; anything else, including unset, is off. The gate to mount
+  // with this value is refundsGate in middleware/refunds-gate.ts (the preflight
+  // route in routes/links.ts still uses its own stand-in with the same rule).
+  // render.mainnet.yaml keeps it off until issue 5.46 passes on testnet.
+  refundsEnabled: process.env.REFUNDS_ENABLED === "1" || process.env.REFUNDS_ENABLED === "true",
   // Optional comma-separated list of previous 32-byte hex keys used for decrypting
   // older KYC records during key rotation.
   kycEncryptionKeyPrevious: process.env.KYC_ENCRYPTION_KEY_PREVIOUS || undefined,
   // Maximum allowed size (bytes) for multipart KYC file uploads (default 10 MiB).
   kycMaxUploadBytes: num("KYC_MAX_UPLOAD_BYTES", 10 * 1024 * 1024),
+  // Paying a link in any asset through a strict-receive path payment (issue
+  // 8.30). Only the exact string "true" turns it on; it is off on every
+  // network until the live testnet test (issue 5.51) passes.
+  pathPaymentsEnabled: process.env.PATH_PAYMENTS_ENABLED === "true",
+  // Slippage allowed on a path payment's sendMax, in basis points (100 = 1%).
+  pathPaymentsMaxSlippageBps: pathPaymentsMaxSlippageBps(),
+  // Pay options whose full-amount price is more than this many basis points
+  // worse than a 1% quote are hidden as too thin (issue #547). Default 300.
+  pathPaymentsMaxPriceImpactBps: num("PATH_PAYMENTS_MAX_PRICE_IMPACT_BPS", 300),
+  // Invoices capability flag (issue 8.31). Defaults to false on public, true
+  // on testnet / local dev. Set explicitly via INVOICES_ENABLED="true"|"false".
+  invoicesEnabled,
+  // Which assets a buyer may pay a link with through a path payment (issue
+  // 4.64): a comma-separated allowlist such as "native,EURC:GDHU...". Unset
+  // means native (XLM) alone, so no asset is offered that nobody chose to
+  // allow. A malformed entry stops the boot.
+  pathPaymentsSourceAssets: parseSourceAssets(process.env.PATH_PAYMENTS_SOURCE_ASSETS),
+  // How long a pay-options quote stands, in milliseconds (issue 4.64).
+  // Default 30000; a whole number from 1000 to 300000.
+  pathQuoteTtlMs: parseQuoteTtlMs(process.env.PATH_QUOTE_TTL_MS),
 } as const;
 
 // A production process with the e2e backdoors mounted would accept
@@ -372,5 +426,13 @@ if (env.e2eTestMode && (process.env.NODE_ENV === "production" || network === "pu
       "The e2e test mode mounts routes that mint sessions and mark links paid " +
       "without authentication or a ledger; it exists for the local Playwright " +
       "suite only and must never reach a production deployment.",
+  );
+}
+
+// Path payments on mainnet move real buyer funds through the SDEX; say so
+// once at boot so the setting can never be on by accident (issue 8.30).
+if (network === "public" && env.pathPaymentsEnabled) {
+  console.warn(
+    "[env] PATH_PAYMENTS_ENABLED=true on STELLAR_NETWORK=public: buyers can pay mainnet links in any asset through path payments.",
   );
 }

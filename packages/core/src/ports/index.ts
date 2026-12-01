@@ -1,4 +1,5 @@
 import type { AssetRef, PaymentLink } from "../domain/payment-link";
+import type { Refund, RefundStatus } from "../domain/refund";
 import type { NormalizedPayment } from "../matching/match-payment";
 import type { Logger } from "./logger";
 
@@ -803,11 +804,21 @@ export interface LinkPaymentRecord {
   /** The chain's per-operation identifier (Horizon's `pagingToken`). */
   operationId: string;
   payer: string;
+  /** The payer's M-address when the payment was sent from one (issue 2.14);
+   *  `payer` is the G-address under it. Null or absent otherwise. */
+  payerMuxed?: string | null;
   amount: string;
   asset: AssetRef;
   /** Ledger sequence the payment settled in. */
   ledger: number;
   createdAt: number;
+  /**
+   * The source side of a path payment — what the payer actually spent to
+   * deliver `amount` of `asset` (issue 4.66). Absent/null for a plain payment,
+   * and for every row written before these columns existed.
+   */
+  sourceAsset?: AssetRef | null;
+  sourceAmount?: string | null;
 }
 
 export interface LinkRepository {
@@ -845,6 +856,36 @@ export interface LinkRepository {
    * `restoreStatus`, only if the status is still `offramp_pending`.
    */
   releaseCashOutClaim(id: string, restoreStatus: PaymentLink["status"]): Promise<void>;
+  /**
+   * Every payment recorded against the link, oldest first (issue 4.58): a
+   * split-payment link has one row per payer, and each is refunded on its own.
+   */
+  listPaymentsForLink(linkId: string): Promise<LinkPaymentRecord[]>;
+}
+
+/** The fields of a refund that change after it is created (issue 4.58). */
+export type RefundPatch = Partial<Pick<Refund, "status" | "txHash" | "failureReason">>;
+
+/**
+ * Persistence for refunds (issue 4.58). Lists are newest first.
+ */
+export interface RefundRepository {
+  create(refund: Refund): Promise<void>;
+  /**
+   * Stores `refund` only if its payment still has that much left to refund
+   * (issue 4.62): `paymentAmount` minus every refund of the same payment that
+   * has not failed must be at least `refund.amount`, compared in stroops.
+   * The check and the insert are one atomic step, so of two claims that
+   * together exceed the payment exactly one is stored. Returns false, and
+   * stores nothing, when the claim loses.
+   */
+  claim(refund: Refund, paymentAmount: string): Promise<boolean>;
+  findById(id: string): Promise<Refund | null>;
+  listByLink(linkId: string): Promise<Refund[]>;
+  listByPayment(paymentTxHash: string, paymentOperationId: string): Promise<Refund[]>;
+  listByStatus(status: RefundStatus): Promise<Refund[]>;
+  /** Applies the patch and bumps `updatedAt`; returns the updated refund, or null if unknown. */
+  update(id: string, patch: RefundPatch): Promise<Refund | null>;
 }
 
 /**

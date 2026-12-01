@@ -8,9 +8,22 @@ export interface NormalizedPayment {
   txHash: string;
   pagingToken: string;
   from: string;
+  // The M-address the payer sent from (SEP-23), when Horizon reports one in
+  // `from_muxed`; `from` is still the G-address under it. Null or absent for an
+  // ordinary payment. A custodial wallet uses it to say which customer paid,
+  // so a refund has to go back to it and not to the bare G-address.
+  fromMuxed?: string | null;
   to: string; // destination account the value landed in
   amount: string; // delivered amount, decimal string
   asset: AssetRef;
+  // Path payments only (null for a plain `payment`): the asset the payer
+  // actually spent and how much of it. Horizon reports the delivered side in
+  // `amount`/`asset_*` and the paid side in `source_amount`/`source_asset_*`;
+  // these carry the latter so receipts and CSVs can name the buyer's outlay.
+  // matchPayment deliberately ignores them — settlement is judged on the
+  // delivered side.
+  sourceAsset?: AssetRef | null;
+  sourceAmount?: string | null;
   memo: string | null; // transaction memo (correlation id), if any
   memoType: string | null; // "text" | "id" | "hash" | "none" | ...
   // SEP-23 muxed id decoded from the operation's `to_muxed_id`, when the payer
