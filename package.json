@@ -53,7 +53,9 @@
       "sharp": ">=0.35.5",
       "source-map-js": ">=1.2.2",
       "@stellar/stellar-sdk@14.2.0": "16.2.0",
-      "protobufjs": "^7.6.1"
+      "protobufjs": "^7.6.1",
+      "ws@7": "^7.5.14",
+      "ws@8": "^8.23.0"
     }
   }
 }
