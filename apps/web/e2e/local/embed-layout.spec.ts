@@ -89,7 +89,15 @@ async function createLink(): Promise<string> {
 
 async function connect(page: Page) {
   await page.getByRole("button", { name: "Pay with wallet" }).click();
-  await page.getByText("Freighter", { exact: true }).click();
+  // Stellar Wallets Kit draws the picker before it starts listening for the
+  // choice (it re-checks every wallet in between, up to a second), so an early
+  // click is dropped. Click until the picker closes.
+  const freighter = page.getByText("Freighter", { exact: true });
+  await expect(freighter).toBeVisible({ timeout: 40_000 });
+  await expect(async () => {
+    if (await freighter.isVisible()) await freighter.click({ timeout: 2_000 });
+    await expect(freighter).toBeHidden({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
 }
 
 test("the default embed shows the asset choice and the pay button without scrolling", async ({ page }) => {
