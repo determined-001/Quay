@@ -9,9 +9,10 @@ import {
   Transaction,
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
+import { toStroops } from "@checkout/core";
 import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { HorizonWatcher } from "@checkout/stellar";
+import { createHorizonLookup, HorizonWatcher } from "@checkout/stellar";
 import { linkRoutes } from "../../src/routes/links";
 import { webhookRoutes } from "../../src/routes/webhooks";
 import { WatcherLoop } from "../../src/worker/watcher-loop";
@@ -63,7 +64,7 @@ import {
  * is a search, not a re-read:
  *  - A1 (from #535): `POST /links/:id/refunds` takes
  *    `{ payment: "<txHash>:<operationId>", amount: "<decimal>", memo?, memoType? }`
- *    and returns `{ refundId, xdr, networkPassphrase, expiresAt }`. The XDR is
+ *    and returns 201 `{ refundId, xdr, networkPassphrase, expiresAt }`. The XDR is
  *    one payment operation from the seller's wallet (`link.destination`) to the
  *    buyer, the link's asset and amount, memo `MEMO_TEXT` `refund <reference>`,
  *    300 s timeout. The route answers `501 refunds_disabled` while the flag is
@@ -79,7 +80,7 @@ import {
  *    endpoint specified anywhere, so the test does not poll one.
  *  - A4 (from #539): `link.refunded` is queued through `fireWebhook`, so it
  *    only exists when the seller has a webhook registered — the test registers
- *    a dummy one — and it is visible in `GET /links/:id/detail` deliveries.
+ *    a dummy one — and it is read from the webhook queue.
  *    Until #538/#539 land there is no poller to fire it, so the delivery check
  *    is recorded as pending rather than asserted.
  *  - A5 (from #535/#542): a refund above the refundable amount is refused
@@ -255,7 +256,9 @@ describe.skipIf(!LIVE_REFUND)("Refund end-to-end (live)", () => {
 
   it("stage 2/6 boot: the API runs in-process and a 2 USDC link exists for the seller probe wallet", async (t) => {
     after("prepare", () => t.skip());
-    container = await createTestContainer();
+    // With the real Horizon lookup, as the server's container has, so that
+    // pollRefunds() can confirm the refund from the ledger.
+    container = await createTestContainer({ horizon: createHorizonLookup(HORIZON_TESTNET) });
     const seller = await container.sellers.createIfAbsent(sellerKey.publicKey());
     token = await container.tokenFor(seller.id, seller.wallet);
 
@@ -294,6 +297,10 @@ describe.skipIf(!LIVE_REFUND)("Refund end-to-end (live)", () => {
     linkId = body.link.id;
     reference = body.link.reference;
     expect(body.link.destination).toBe(sellerKey.publicKey());
+    // The first tick for an account only records where its ledger history ends.
+    // A running server has ticked long before anyone pays; without this one the
+    // payment below would count as history and never be matched.
+    await loop.runOnce();
     done("boot");
   }, BOOT_TIMEOUT_MS);
 
@@ -357,7 +364,7 @@ describe.skipIf(!LIVE_REFUND)("Refund end-to-end (live)", () => {
       const body = await res.text();
       t.skip(`refund endpoints not implemented yet (POST /links/:id/refunds returned ${res.status}: ${body}). Depends on #535/#530.`);
     }
-    await expectStatus(res, 200);
+    await expectStatus(res, 201);
     const refund = (await res.json()) as {
       refundId: string;
       xdr: string;
@@ -381,7 +388,7 @@ describe.skipIf(!LIVE_REFUND)("Refund end-to-end (live)", () => {
     expect(payment.destination).toBe(buyer.publicKey());
     expect(payment.asset.getCode()).toBe("USDC");
     expect(payment.asset.getIssuer()).toBe(USDC_TESTNET_ISSUER);
-    expect(payment.amount).toBe(REFUND_AMOUNT);
+    expect(toStroops(payment.amount)).toBe(toStroops(REFUND_AMOUNT));
     expect(tx.memo.type).toBe("text");
     expect(tx.memo.value?.toString()).toBe(`refund ${reference}`);
     expect(tx.timeBounds).toBeDefined();
@@ -429,7 +436,7 @@ describe.skipIf(!LIVE_REFUND)("Refund end-to-end (live)", () => {
     const op = ops._embedded.records[0]!;
     expect(op.type).toBe("payment");
     expect(op.to).toBe(buyer.publicKey());
-    expect(op.amount).toBe(REFUND_AMOUNT);
+    expect(toStroops(op.amount)).toBe(toStroops(REFUND_AMOUNT));
     expect(op.asset_code).toBe("USDC");
     expect(op.asset_issuer).toBe(USDC_TESTNET_ISSUER);
 
@@ -438,18 +445,21 @@ describe.skipIf(!LIVE_REFUND)("Refund end-to-end (live)", () => {
     // delivery check is recorded as pending rather than asserted (A4).
     const service = container.service as unknown as { pollRefunds?: () => Promise<void> };
     if (typeof service.pollRefunds === "function") {
-      const { value: deliveries } = await pollUntil(
+      // The test process runs no webhook worker, so the event stays in the
+      // queue and never becomes a delivery. Read the queue, as the worker would.
+      const queued: string[] = [];
+      const { value: events } = await pollUntil(
         "link.refunded to be queued",
         async () => {
           await service.pollRefunds!();
-          const detail = await api(`/links/${linkId}/detail`);
-          expect(detail.status).toBe(200);
-          return ((await detail.json()) as { deliveries: { event: string }[] }).deliveries;
+          const due = await container.webhooks.claimDue(Date.now() + 1_000, 100);
+          queued.push(...due.map((entry) => entry.event));
+          return queued;
         },
-        (rows) => rows.some((d) => d.event === "link.refunded"),
+        (seen) => seen.includes("link.refunded"),
         { timeoutMs: 120_000, intervalMs: POLL_INTERVAL_MS },
       );
-      expect(deliveries.some((d) => d.event === "link.refunded")).toBe(true);
+      expect(events).toContain("link.refunded");
     } else {
       mergeProbeTelemetry({ refundWebhookPending: "link.refunded check needs #538/#539" }, "refund-probe-telemetry.json");
     }

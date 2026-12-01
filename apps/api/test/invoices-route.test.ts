@@ -2,7 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { CannotReceiveError, type LinkStatus } from "@checkout/core";
-import { invoices } from "../src/db/schema";
+import { invoiceCounters, invoices } from "../src/db/schema";
+import { idempotencyKeys } from "../src/db/schema";
+import { DrizzleInvoiceCounterRepository } from "../src/repos/index";
 import { DrizzleInvoiceRepository } from "../src/repos/invoices";
 import { invoiceRoutes } from "../src/routes/invoices";
 import { DEFAULT_SCOPES, generateApiKey, hashApiKey, type ApiKeyScope } from "../src/services/api-keys";
@@ -20,6 +22,7 @@ const NOTES = "Net 14. Thank you.";
 
 let container: TestContainer;
 let repo: DrizzleInvoiceRepository;
+let counter: DrizzleInvoiceCounterRepository;
 let app: Hono;
 let token = "";
 let otherToken = "";
@@ -32,6 +35,7 @@ const railCanReceive = { fail: false };
 beforeAll(async () => {
   container = await createTestContainer();
   repo = new DrizzleInvoiceRepository(container.db);
+  counter = new DrizzleInvoiceCounterRepository(container.db);
   container.rail.assertCanReceive = async () => {
     if (railCanReceive.fail) throw new CannotReceiveError("no_trustline", "The seller has no USDC trustline.");
   };
@@ -41,10 +45,11 @@ beforeAll(async () => {
     links: container.links,
     sellers: container.sellers,
     linkService: container.service,
+    // The real atomic counter (issue 4.68), with a count of how often it was asked.
     numbers: {
       next: async (sellerId) => {
         numbers.calls += 1;
-        return (await repo.countNumbered(sellerId)) + 1;
+        return counter.next(sellerId);
       },
     },
     now: () => Date.now() + clock.offset,
@@ -111,6 +116,12 @@ async function issued(over: Record<string, unknown> = {}) {
   return res.json!.invoice as Record<string, any>;
 }
 
+/** The last number handed out to the seller; 0 when none was. */
+async function lastNumber(sellerId: string): Promise<number> {
+  const [row] = await container.db.select().from(invoiceCounters).where(eq(invoiceCounters.sellerId, sellerId));
+  return row?.lastNumber ?? 0;
+}
+
 async function setLinkStatus(linkId: string, status: LinkStatus) {
   const link = (await container.links.findById(linkId))!;
   link.status = status;
@@ -139,7 +150,7 @@ const SELLER_ROUTES: Array<[string, string, unknown?]> = [
 
 describe("invoice lifecycle", () => {
   it("create draft -> patch -> issue -> public view -> void", async () => {
-    const before = (await repo.countNumbered(container.seller.id)) + 1;
+    const before = (await lastNumber(container.seller.id)) + 1;
     const expectedNumber = `INV-${String(before).padStart(4, "0")}`;
 
     const created = await draft();
@@ -214,10 +225,28 @@ describe("invoice lifecycle", () => {
   });
 });
 
+describe("numbering under concurrency", () => {
+  it("gives concurrent issues of different drafts different numbers", async () => {
+    const drafts = await Promise.all([draft(), draft(), draft(), draft()]);
+    const results = await Promise.all(drafts.map((d) => call("POST", `/${d.id}/issue`)));
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+    const numbersIssued = results.map((r) => r.json!.invoice.number as string);
+    expect(new Set(numbersIssued).size).toBe(4);
+  });
+
+  it("lets exactly one of two concurrent issues of the same draft win, with one link", async () => {
+    const created = await draft();
+    const [a, b] = await Promise.all([call("POST", `/${created.id}/issue`), call("POST", `/${created.id}/issue`)]);
+    expect([a.status, b.status].sort()).toEqual([200, 409]);
+    const loser = a.status === 409 ? a : b;
+    expect(loser.json).toMatchObject({ error: "invoice_not_draft" });
+  });
+});
+
 describe("issuing when the seller cannot receive the asset", () => {
   it("returns the preflight's 422, leaves the invoice a draft and takes no number", async () => {
     const created = await draft();
-    const numbered = await repo.countNumbered(container.seller.id);
+    const numbered = await lastNumber(container.seller.id);
     const calls = numbers.calls;
     railCanReceive.fail = true;
 
@@ -226,7 +255,7 @@ describe("issuing when the seller cannot receive the asset", () => {
     expect(res.status).toBe(422);
     expect(res.json).toMatchObject({ error: "destination_cannot_receive", reason: "no_trustline" });
     expect(numbers.calls).toBe(calls);
-    expect(await repo.countNumbered(container.seller.id)).toBe(numbered);
+    expect(await lastNumber(container.seller.id)).toBe(numbered);
     const after = (await call("GET", `/${created.id}`)).json!.invoice;
     expect(after).toMatchObject({ state: "draft", number: null, linkId: null, issuedAt: null });
 
@@ -356,10 +385,76 @@ describe("personal data", () => {
     await call("PATCH", `/${created.id}`, { json: { clientAddress: "1 New Street" } });
     expect(audit.map((e) => [e.action, e.fields])).toEqual([["invoice.client.write", ["client_address"]]]);
 
-    // A patch that touches no client field writes no audit row.
+    // A patch that touches no client field writes no write row. Its response
+    // still carries the decrypted email and address, so it is one audited read.
     audit.length = 0;
     await call("PATCH", `/${created.id}`, { json: { notes: "changed" } });
+    expect(audit.map((e) => [e.action, e.fields])).toEqual([
+      ["invoice.client.read", ["client_name", "client_email", "client_address"]],
+    ]);
+  });
+
+  it("records invoice.client.read when the client fields are read back, and not for the public view", async () => {
+    const withBoth = await draft();
+    const nameOnly = await draft({ clientEmail: undefined, clientAddress: undefined });
+    audit.length = 0;
+
+    await call("GET", `/${withBoth.id}`);
+    await call("GET", `/${nameOnly.id}`);
+    await call("GET", "");
+    expect(audit.map((e) => [e.action, e.fields])).toEqual([
+      ["invoice.client.read", ["client_name", "client_email", "client_address"]],
+      ["invoice.client.read", ["client_name"]],
+      ["invoice.client.read", ["client_name", "client_email", "client_address"]],
+    ]);
+    expect(JSON.stringify(audit)).not.toContain(EMAIL);
+    expect(JSON.stringify(audit)).not.toContain(ADDRESS);
+
+    audit.length = 0;
+    const open = await call("POST", `/${withBoth.id}/issue`);
+    expect(open.status).toBe(200);
+    expect(audit.map((e) => e.action)).toEqual(["invoice.client.read"]);
+
+    audit.length = 0;
+    await call("GET", `/${withBoth.id}/public`, { auth: null });
     expect(audit).toEqual([]);
+
+    // Another seller's invoice is a 404 and no read happened.
+    await call("GET", `/${nameOnly.id}`, { auth: otherToken });
+    expect(audit).toEqual([]);
+  });
+
+  it("keeps the client email and address out of the stored idempotent response, and replays them intact", async () => {
+    const key = `inv-key-${Date.now()}`;
+    await container.db.delete(idempotencyKeys);
+    const payload = JSON.stringify(body());
+    const send = () =>
+      app.request("/invoices", {
+        method: "POST",
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "idempotency-key": key },
+        body: payload,
+      });
+    const first = await send();
+    expect(first.status).toBe(201);
+    const firstText = await first.text();
+    expect(firstText).toContain(EMAIL);
+
+    const rows = await container.db.select().from(idempotencyKeys);
+    // The key holds a NUL separator that the driver cuts when reading it back, so this
+    // test starts from an empty table and takes the only row.
+    expect(rows).toHaveLength(1);
+    const stored = rows[0]!;
+    expect(stored.responseBody).not.toContain(EMAIL);
+    expect(stored.responseBody).not.toContain(ADDRESS);
+
+    const replay = await send();
+    expect(replay.status).toBe(201);
+    expect(replay.headers.get("idempotent-replayed")).toBe("true");
+    expect(await replay.text()).toBe(firstText);
+    // Replaying created no second invoice.
+    const id = JSON.parse(firstText).invoice.id as string;
+    const all = (await call("GET", "")).json!.invoices as Array<{ id: string }>;
+    expect(all.filter((i) => i.id === id)).toHaveLength(1);
   });
 });
 

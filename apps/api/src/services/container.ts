@@ -6,6 +6,7 @@ import {
   HorizonWatcher,
   StreamingHorizonWatcher,
   realHorizonClient,
+  createHorizonLookup,
   type HorizonStatus,
 } from "@checkout/stellar";
 import {
@@ -63,6 +64,7 @@ import {
   DrizzlePrefillConsentRepository,
   DrizzleSellerProfileRepository,
   DrizzleRefundRepository,
+  DrizzleInvoiceCounterRepository,
 } from "../repos/index";
 import { LinkService } from "./link-service";
 import { InvoiceService } from "./invoice-service";
@@ -370,12 +372,17 @@ export async function createContainer(): Promise<Container> {
       ? (customer, anchorLabel) => anchorRegistry.hasLiveSession(customer, anchorLabel)
       : undefined,
     piiAudit: piiAuditService,
+    // Refund confirmation (issue #538): the Horizon reads that say whether a
+    // submitted refund's transaction landed.
+    horizon: createHorizonLookup(stellar.horizonUrl),
     // Paying a link with another asset (issues 8.30, 4.64). The switch and the
     // slippage are issue 8.30's settings, PATH_PAYMENTS_ENABLED and
     // PATH_PAYMENTS_MAX_SLIPPAGE_BPS.
+    refunds: refundsRepo,
     pathPayments: {
       enabled: env.pathPaymentsEnabled,
       maxSlippageBps: env.pathPaymentsMaxSlippageBps,
+      maxPriceImpactBps: env.pathPaymentsMaxPriceImpactBps,
       sourceAssets: [...env.pathPaymentsSourceAssets],
       quoteTtlMs: env.pathQuoteTtlMs,
       horizon: realHorizonClient(stellar.horizonUrl),
@@ -398,12 +405,8 @@ export async function createContainer(): Promise<Container> {
     links: linksRepo,
     sellers: sellersRepo,
     linkService: service,
-    // TODO(4.68): PR #599 (https://github.com/determined-001/Quay/pull/599) owns
-    // numbering: replace this with its DrizzleInvoiceCounterRepository, whose
-    // next(sellerId) is one atomic statement. This stand-in counts the numbers
-    // already issued, which two concurrent issues can both read; the unique
-    // index on (seller_id, number) then refuses the second, and it fails.
-    numbers: { next: async (sellerId) => (await invoicesRepo.countNumbered(sellerId)) + 1 },
+    // One atomic statement per number (issue 4.68): two concurrent issues cannot get the same one.
+    numbers: new DrizzleInvoiceCounterRepository(db),
   });
 
   const loop = new WatcherLoop({

@@ -1,4 +1,4 @@
-import { Hono, type Context, type MiddlewareHandler, type Next } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { createInvoiceSchema, updateInvoiceSchema, type InvoiceStatus } from "@checkout/core";
 import type { Container } from "../services/container";
 import { decodeInvoiceCursor, INVOICE_PAGE_MAX, type InvoiceService } from "../services/invoice-service";
@@ -6,32 +6,9 @@ import { HttpError } from "../services/link-service";
 import { auditActor } from "../services/pii-audit";
 import { buildAuthMiddleware, requireScope, type AuthVariables } from "../middleware/auth";
 import { idempotency } from "../middleware/idempotency";
+import { INVOICES_DISABLED_BODY, requireInvoices } from "../middleware/require-invoices";
 
-export const INVOICES_DISABLED_BODY = {
-  error: "invoices_disabled",
-  message: "Invoices are not enabled on this deployment.",
-} as const;
-
-/**
- * Answers 501 `invoices_disabled` while invoices are off (issue 8.31).
- *
- * TODO(8.31): PR #598 (https://github.com/determined-001/Quay/pull/598) owns
- * the flag and this middleware, with the same name, signature and body. When
- * it lands, drop this copy and `invoicesFlag`, and pass `env` from `index.ts`.
- */
-export function requireInvoices(env: { invoicesEnabled: boolean }): MiddlewareHandler {
-  return async (ctx: Context, next: Next) => {
-    if (!env.invoicesEnabled) return ctx.json(INVOICES_DISABLED_BODY, 501);
-    return next();
-  };
-}
-
-/** Stand-in for `env.invoicesEnabled` until PR #598 lands: on only when `INVOICES_ENABLED` is "true". */
-export const invoicesFlag = {
-  get invoicesEnabled(): boolean {
-    return process.env.INVOICES_ENABLED === "true";
-  },
-};
+export { INVOICES_DISABLED_BODY, requireInvoices };
 
 const STATUSES: readonly InvoiceStatus[] = ["draft", "open", "paid", "overdue", "void"];
 
@@ -41,6 +18,14 @@ function clientFields(body: { clientName?: unknown; clientEmail?: unknown; clien
   if (body.clientName !== undefined) fields.push("client_name");
   if (body.clientEmail !== undefined) fields.push("client_email");
   if (body.clientAddress !== undefined) fields.push("client_address");
+  return fields;
+}
+
+/** The client fields an invoice view actually carries, by column name, for the audit log. */
+function clientFieldsRead(view: { clientEmail: string | null; clientAddress: string | null }): string[] {
+  const fields = ["client_name"];
+  if (view.clientEmail !== null) fields.push("client_email");
+  if (view.clientAddress !== null) fields.push("client_address");
   return fields;
 }
 
@@ -54,7 +39,7 @@ export function invoiceRoutes(
   c: Container,
   service: InvoiceService,
   limits: { strict: MiddlewareHandler; publicRead: MiddlewareHandler },
-  flag: { invoicesEnabled: boolean } = invoicesFlag,
+  flag: { invoicesEnabled: boolean },
 ): Hono<{ Variables: AuthVariables }> {
   const app = new Hono<{ Variables: AuthVariables }>();
   app.use("*", requireInvoices(flag));
@@ -67,9 +52,16 @@ export function invoiceRoutes(
     apiKeyRepo: c.apiKeys,
     allowedOrigins: c.auth.allowedOrigins,
   });
-  const idempotent = idempotency(c.db);
+  // The 201 carries the client's email and address, so the stored copy is encrypted.
+  const idempotent = idempotency(c.db, { encryptBody: true });
   const read = requireScope("invoices:read");
   const write = requireScope("invoices:write");
+
+  // Every response that carries the decrypted client email or address is one audited read.
+  const auditRead = (
+    ctx: Context<{ Variables: AuthVariables }>,
+    view: { clientEmail: string | null; clientAddress: string | null },
+  ) => c.piiAudit?.record({ ...auditActor(ctx), action: "invoice.client.read", fields: clientFieldsRead(view) });
 
   const fail = (ctx: Context, err: unknown) => {
     if (err instanceof HttpError) {
@@ -104,9 +96,13 @@ export function invoiceRoutes(
     if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > INVOICE_PAGE_MAX)) {
       return ctx.json({ error: "invalid_query", message: `limit must be 1 to ${INVOICE_PAGE_MAX}` }, 400);
     }
-    return ctx.json(
-      await service.list(ctx.get("seller").id, { status: status as InvoiceStatus | undefined, cursor, limit }),
-    );
+    const page = await service.list(ctx.get("seller").id, { status: status as InvoiceStatus | undefined, cursor, limit });
+    // The page carries decrypted client email and address: one audit row for the read.
+    if (page.invoices.length > 0) {
+      const fields = [...new Set(page.invoices.flatMap(clientFieldsRead))];
+      await c.piiAudit?.record({ ...auditActor(ctx), action: "invoice.client.read", fields });
+    }
+    return ctx.json(page);
   });
 
   // The whitelist view for whoever holds the id. Never the client's email or
@@ -121,7 +117,9 @@ export function invoiceRoutes(
 
   app.get("/:id", auth, read, async (ctx) => {
     try {
-      return ctx.json({ invoice: await service.get(ctx.get("seller").id, ctx.req.param("id")) });
+      const invoice = await service.get(ctx.get("seller").id, ctx.req.param("id"));
+      await auditRead(ctx, invoice);
+      return ctx.json({ invoice });
     } catch (err) {
       return fail(ctx, err);
     }
@@ -135,6 +133,8 @@ export function invoiceRoutes(
       const fields = clientFields(parsed.data);
       if (fields.length > 0) {
         await c.piiAudit?.record({ ...auditActor(ctx), action: "invoice.client.write", fields });
+      } else {
+        await auditRead(ctx, invoice);
       }
       return ctx.json({ invoice });
     } catch (err) {
@@ -153,7 +153,9 @@ export function invoiceRoutes(
 
   app.post("/:id/issue", limits.strict, auth, write, async (ctx) => {
     try {
-      return ctx.json({ invoice: await service.issue(ctx.get("seller").id, ctx.req.param("id")) });
+      const invoice = await service.issue(ctx.get("seller").id, ctx.req.param("id"));
+      await auditRead(ctx, invoice);
+      return ctx.json({ invoice });
     } catch (err) {
       return fail(ctx, err);
     }
@@ -161,7 +163,9 @@ export function invoiceRoutes(
 
   app.post("/:id/void", auth, write, async (ctx) => {
     try {
-      return ctx.json({ invoice: await service.void(ctx.get("seller").id, ctx.req.param("id")) });
+      const invoice = await service.void(ctx.get("seller").id, ctx.req.param("id"));
+      await auditRead(ctx, invoice);
+      return ctx.json({ invoice });
     } catch (err) {
       return fail(ctx, err);
     }

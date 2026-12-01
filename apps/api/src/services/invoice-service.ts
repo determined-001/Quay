@@ -201,6 +201,7 @@ export class InvoiceService {
       throw new HttpError(409, "invoice_not_draft");
     }
 
+    let linkId: string | null = null;
     try {
       const number = formatInvoiceNumber(await this.deps.numbers.next(sellerId));
       const { link } = await this.deps.linkService.createLink(sellerId, {
@@ -208,10 +209,14 @@ export class InvoiceService {
         amount: invoice.total,
         assetCode: invoice.assetCode,
       });
+      linkId = link.id;
       const issued = await this.deps.invoices.update(id, { number, linkId: link.id }, issuedAt);
       return this.view(issued ?? { ...invoice, state: "open", linkId: link.id, issuedAt, number });
     } catch (err) {
       // An open invoice without a number or a link must not stay: put the draft back.
+      // A link that was created but could not be attached to the invoice is cancelled,
+      // so no payable link is left behind that no invoice points at.
+      if (linkId) await this.deps.linkService.cancelLink(linkId).catch(() => undefined);
       await this.deps.invoices.transition(id, "open", { state: "draft", linkId: null, issuedAt: null, number: null });
       throw err;
     }

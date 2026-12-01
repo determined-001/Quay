@@ -1,4 +1,4 @@
-import { and, desc, eq, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, lt, or } from "drizzle-orm";
 import type { Invoice, InvoiceLineItem, InvoiceState } from "@checkout/core";
 import type { DB } from "../db/client";
 import { invoices } from "../db/schema";
@@ -53,8 +53,6 @@ export interface InvoiceRepository {
   deleteDraft(id: string): Promise<boolean>;
   /** A seller's invoices, newest first. */
   listBySeller(sellerId: string, opts: { limit: number; before?: InvoicePageCursor }): Promise<StoredInvoice[]>;
-  /** How many invoices the seller has issued a number for. */
-  countNumbered(sellerId: string): Promise<number>;
 }
 
 function toRow(r: typeof invoices.$inferSelect): StoredInvoice {
@@ -136,13 +134,5 @@ export class DrizzleInvoiceRepository implements InvoiceRepository {
       .orderBy(desc(invoices.createdAt), desc(invoices.id))
       .limit(opts.limit);
     return rows.map(toRow);
-  }
-
-  async countNumbered(sellerId: string): Promise<number> {
-    const [row] = await this.db
-      .select({ n: sql<number>`count(*)` })
-      .from(invoices)
-      .where(and(eq(invoices.sellerId, sellerId), sql`${invoices.number} IS NOT NULL`));
-    return Number(row?.n ?? 0);
   }
 }

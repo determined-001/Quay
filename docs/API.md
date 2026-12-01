@@ -46,17 +46,20 @@ that"; 404 means "nothing here that is yours."
 API keys carry granular permission scopes (`ALL_SCOPES`). Session tokens from `POST /auth`
 represent the logged-in seller and implicitly hold all scopes.
 When minting an API key via `POST /api-keys`, omitting `scopes` assigns `DEFAULT_SCOPES`
-(`links:read`, `links:write`, `webhooks:manage`).
-Sensitive capabilities (`offramp:initiate`, `api-keys:manage`) are opt-in and must be explicitly requested.
+(`links:read`, `links:write`, `webhooks:manage`, `invoices:read`, `invoices:write`).
+Sensitive capabilities (`offramp:initiate`, `refunds:initiate`, `api-keys:manage`) are opt-in and must be explicitly requested.
 Privilege escalation is prevented: an API key can only mint keys whose scopes are a subset of its own.
 
 | Scope | What it allows | Required by routes | Default? |
 | --- | --- | --- | --- |
 | `links:read` | Read payment links, details, quotes, and export CSVs | `GET /links/export/csv`<br>`GET /links/:id/detail`<br>`GET /links/:id/offramp-preview`<br>`GET /links/:id/offramp-requirements`<br>`GET /links/:id/cash-out/quote` | Yes |
 | `links:write` | Mutate and cancel payment links | `POST /links/:id/cancel` | Yes |
+| `invoices:read` | Read invoices: list with status filters and view details. Every `/invoices` route answers 501 unless `INVOICES_ENABLED` is on. Downloading the invoice PDF is *(planned)* | `GET /invoices`<br>`GET /invoices/:id`<br>`GET /invoices/:id/pdf` *(planned)* | Yes |
+| `invoices:write` | Create drafts, update drafts, delete drafts, issue invoices, and void invoices (behind `INVOICES_ENABLED`) | `POST /invoices`<br>`PATCH /invoices/:id`<br>`DELETE /invoices/:id`<br>`POST /invoices/:id/issue`<br>`POST /invoices/:id/void` | Yes |
 | `webhooks:manage` | Register, list, delete and rotate webhooks, and read or replay deliveries | every `/webhooks` route: `POST /webhooks`<br>`GET /webhooks`<br>`DELETE /webhooks/:id`<br>`POST /webhooks/:id/rotate-secret`<br>`GET /webhooks/:id/deliveries`<br>`POST /webhooks/deliveries/:id/replay` | Yes |
 | `api-keys:manage` | Create, list, and revoke API keys | `POST /api-keys`<br>`GET /api-keys`<br>`DELETE /api-keys/:id` | No (opt-in) |
 | `offramp:initiate` | Initiate off-ramp cash-out, submit transfers, manage KYC, and anchor sessions | `POST /links/:id/cash-out`<br>`GET /links/:id/cash-out/transfer`<br>`POST /links/:id/cash-out/transfer-sent`<br>every `/seller/kyc` route (`GET`/`PUT /seller/kyc`, `PUT /seller/kyc/files`, `/seller/kyc/disclosures`, `/seller/kyc/consent`, `/seller/kyc/prefill-consent`; the consent, prefill-consent, disclosure and file routes are additionally session-only)<br>`GET /seller/anchor-auth`<br>`POST /seller/anchor-auth/challenge`<br>`POST /seller/anchor-auth`<br>`DELETE /seller/anchor-auth` | No (opt-in) |
+| `refunds:initiate` | Read a link's payments and refunds, check where a refund would go, prepare it for the seller's wallet to sign, and submit the signed transaction | `GET /links/:id/payments`<br>`GET /links/:id/refunds`<br>`GET /links/:id/refunds/preflight`<br>`POST /links/:id/refunds`<br>`POST /links/:id/refunds/:refundId/submit` | No (opt-in) |
 
 ## Conventions
 
@@ -265,6 +268,7 @@ prints it once (so the endpoint is never open by default, even locally).
 | `payments_matched_total` | `outcome` (`paid`, `underpaid`, `asset_mismatch`, `no_memo`, `unknown_reference`) |
 | `link_status_transitions_total` | `to` |
 | `wallet_submissions_total` | `outcome` (`submitted`, `invalid_xdr`, `rejected`) |
+| `refund_submissions_total` | `outcome` (`submitted`, `replayed`, `unknown`, `invalid_xdr`, `mismatch`, `expired`, `rejected`) — `unknown` is a submit Horizon gave no definite answer to |
 | `webhook_attempts_total` | `result` (`ok`, `error`) — every retry counts separately |
 | `anchor_calls_total` | `method` (`quote`~SEP-38, `initiate`/`status`~SEP-6), `status` (`ok`, `error`, `rejected`) |
 | `anchor_auth_required_total` | `route` (`kyc_get`, `kyc_put`, `quote`, `cash_out`, `poll`) — seller had no live anchor session (403 `anchor_auth_required`); `poll` counts one per poll tick of a blocked job. Not counted by the circuit breaker, so invisible in `anchor_calls_total` |
@@ -570,7 +574,7 @@ authenticated seller (returns 404 for links belonging to other sellers).
 created by mistake. No request body. Idempotent: cancelling a link that is
 already `cancelled` is a successful no-op and sends no second webhook. A
 cancelled link can no longer be paid; a payment that still arrives for it is
-recorded as `payment.unmatched` so the seller can refund the buyer out of band.
+recorded as `payment.unmatched`.
 Cancelling never reverses an on-chain payment.
 
 **200** — the updated link (same fields as `link` in `POST /links`, shortened here)
@@ -594,7 +598,7 @@ Fires the `link.cancelled` webhook.
 | `401` | `unauthorized` | No or invalid credential | Sign in again |
 | `403` | `missing_scope` | API key lacks `links:write` | Use a key with the scope |
 | `404` | `not_found` | Unknown link, or another seller's link | Check the id |
-| `409` | `Link cannot be cancelled (is "<status>")` | The state machine does not allow `cancelled` from the link's current status (for example `paid` or `offramp_pending`) | Refund out of band instead |
+| `409` | `Link cannot be cancelled (is "<status>")` | The state machine does not allow `cancelled` from the link's current status (for example `paid` or `offramp_pending`) | Refund the buyer out of band (or through [Refunds](#refunds) where they are enabled) |
 
 ---
 
@@ -638,8 +642,16 @@ payment.
 | `path` | The assets traded through between source and destination, in order. Empty for a direct trade. |
 | `quotedAt`, `expiresAt` | Epoch milliseconds. `expiresAt` is `quotedAt` plus `PATH_QUOTE_TTL_MS` (default 30000). Ask again once it has passed. |
 
+An option is left out when the market is too thin: the API also quotes 1% of the
+amount, and drops any asset whose price per unit for the full amount is more than
+`PATH_PAYMENTS_MAX_PRICE_IMPACT_BPS` (default 300) worse than that, or that has
+no quote for the 1%.
+
 `options` is empty when the account holds nothing it may pay with, when there
-is no path, and when the account does not exist on the ledger.
+is no path, when every path is too thin, and when the account does not exist on
+the ledger. The response then also carries `"reason": "no_path"`: only the link
+asset can pay it. A link with nothing left to pay has an empty list and no
+`reason`.
 
 The response carries `Cache-Control: no-store`.
 
@@ -777,6 +789,683 @@ are already the proof.)
 
 **404** — `{ "error": "not_found" }`: unknown reference, or the link is not
 settled.
+
+---
+
+## Refunds
+
+> **Status: implemented, off by default.**
+> Every refund route answers `501 refunds_disabled` while `REFUNDS_ENABLED` is
+> off, and it is off on every deployment. It stays off on mainnet until the
+> testnet end-to-end refund test ([#542](https://github.com/determined-001/Quay/issues/542))
+> passes and a refund signed in a real wallet has been checked by hand.
+
+For the merchant's guide (how to refund from the dashboard, why the wallet signs,
+and troubleshooting buyer accounts), see [`MERCHANT-REFUNDS.md`](MERCHANT-REFUNDS.md).
+
+> A refund here is you paying your buyer back. An anchor refund is the anchor returning a failed cash-out to you.
+
+A seller returns all or part of a payment to the buyer directly on Stellar. The
+API builds the unsigned transaction, the seller's own wallet signs it, and the
+API relays the signed envelope to Horizon. Quay never holds seller funds or
+secret keys.
+
+All refund routes require the `refunds:initiate` scope (a session token holds
+every scope). A link that does not exist and a link that belongs to another
+seller both answer `404 not_found`.
+
+When `REFUNDS_ENABLED` is on, `GET /links` and `GET /links/:id/detail` also carry
+a `refundSummary` for links that were paid, and the detail carries `payments`.
+
+### Feature flag
+
+`REFUNDS_ENABLED` (`1` or `true` turns it on) is read by the API; the dashboard
+has its own `NEXT_PUBLIC_REFUNDS_ENABLED`. Like `offramp_disabled`,
+`refunds_disabled` names a property of the deployment: do not retry it.
+
+### Refund lifecycle
+
+```
+prepared ──> submitted ──> confirmed
+    │            │
+    └────────────┴───────> failed
+```
+
+1. **`prepared`**: the amount is checked and reserved atomically, so two
+   requests cannot refund the same money, and an unsigned transaction valid for
+   300 seconds is returned.
+2. **`submitted`**: the signed transaction matched the prepared one. The status
+   changes before Horizon is called, so a lost reply can never lead to a second
+   refund.
+3. **`confirmed`**: the refund poller (every `REFUND_POLL_INTERVAL_MS`, default
+   15 seconds) found the transaction on the ledger paying the prepared
+   destination, asset, amount and memo.
+4. **`failed`**: the amount can be refunded again. `failureReason` is one of:
+   - `expired_unsigned`: not submitted within 300 seconds
+   - `insufficient_balance`, `missing_trustline`, `payment_rejected`: Horizon
+     rejected the submission
+   - a Horizon result code such as `op_underfunded`: the transaction is on the
+     ledger and failed
+   - `ledger_mismatch`: the transaction succeeded but does not match the prepared
+     refund; check the ledger before refunding again
+   - `not_found_on_ledger`: unknown to Horizon after at least 10 minutes, with
+     the ledger past the transaction's time bounds
+   - `missing_tx_hash`: a submitted refund with no hash to look up
+
+---
+
+## `GET /links/:id/payments`
+
+The payments a refund can be made against.
+
+**200**
+```json
+{
+  "payments": [
+    {
+      "linkId": "lnk_ueeh4nl1m1",
+      "txHash": "b166269ace8a96efe8356f966141c2a11b65e9c0f997cb2ba8cf1517f6cc8ee7",
+      "operationId": "10157597659137",
+      "payer": "GA2C5RFPE6GCKMY3US5PAB6UZLKIGAHWKXX2G65SPOD2VUQ22APC72XG",
+      "amount": "2",
+      "asset": { "code": "USDC", "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5" },
+      "ledger": 2365,
+      "createdAt": 1792938900000
+    }
+  ]
+}
+```
+`operationId` and `ledger` are `null` on rows recorded before they were stored.
+
+| Status | `error` | When |
+| --- | --- | --- |
+| `401` | `unauthorized` | Missing or invalid credential |
+| `403` | `missing_scope` | API key lacks `refunds:initiate` |
+| `404` | `not_found` | Unknown link, or another seller's link |
+| `501` | `refunds_disabled` | `REFUNDS_ENABLED` is off |
+
+---
+
+## `GET /links/:id/refunds/preflight`
+
+Whether the buyer's account can receive a refund, and where it would go, before
+anything is prepared.
+
+A payment recorded as coming from a muxed account (SEP-23 M-address) is refunded
+to that M-address, so a custodian can credit the right customer. Older payments
+without it return the G-address.
+
+**Query parameters**
+- `payment`: required, `<txHash>:<operationId>`.
+- `amount`: required decimal string, at most 7 decimals.
+
+**200**
+```json
+{
+  "ok": true,
+  "destination": "GA2C5RFPE6GCKMY3US5PAB6UZLKIGAHWKXX2G65SPOD2VUQ22APC72XG",
+  "memoRequired": false
+}
+```
+`memoRequired` is `true` when the account sets SEP-29 `config.memo_required`. The
+preflight still answers 200; `POST /links/:id/refunds` then needs the buyer's
+`memo`.
+
+**422**
+```json
+{
+  "error": "refund_destination_cannot_receive",
+  "reason": "no_trustline",
+  "message": "..."
+}
+```
+
+| Status | `error` | `reason` | When | What to do |
+| --- | --- | --- | --- | --- |
+| `400` | `invalid_query` | | `payment` or `amount` is missing | Send both |
+| `400` | `invalid_payment` | | `payment` is not `<txHash>:<operationId>` | Fix it |
+| `400` | `invalid_refund_amount` | | `amount` is not a positive Stellar amount | Fix it |
+| `401` | `unauthorized` | | Missing or invalid credential | Sign in again |
+| `403` | `missing_scope` | | API key lacks `refunds:initiate` | Use a key with the scope |
+| `404` | `not_found` | | Unknown link or payment | Check the ids |
+| `422` | `refund_destination_cannot_receive` | `account_not_found` | The buyer's account does not exist or was merged | Ask the buyer for help; this payment cannot be refunded to it |
+| `422` | `refund_destination_cannot_receive` | `no_trustline` | The account has no trustline for the asset | Ask the buyer to add it |
+| `422` | `refund_destination_cannot_receive` | `trustline_not_authorized` | The issuer has not authorized the trustline | The buyer must resolve it with the issuer |
+| `422` | `refund_destination_cannot_receive` | `trustline_limit_exceeded` | The trustline limit is too low | Ask the buyer to raise it |
+| `501` | `refunds_disabled` | | `REFUNDS_ENABLED` is off | Do not retry |
+
+---
+
+## `POST /links/:id/refunds`
+
+Prepares a refund: reserves the amount and returns an unsigned transaction for
+the seller's wallet. Strict-rate-limited. Supports
+[`Idempotency-Key`](#idempotency).
+
+The transaction has the seller's wallet as source, one `payment` of the link's
+asset to the preflight destination, and a 300-second time bound. Its memo is the
+buyer's, if given, otherwise `MEMO_TEXT` `refund <reference>`.
+
+**Request**
+```json
+{
+  "payment": "b166269ace8a96efe8356f966141c2a11b65e9c0f997cb2ba8cf1517f6cc8ee7:10157597659137",
+  "amount": "0.5",
+  "memo": "12345678",
+  "memoType": "id"
+}
+```
+- `payment`: required, `<txHash>:<operationId>`.
+- `amount`: required decimal string, at most 7 decimals.
+- `memo`: optional; required when the account requires one. It cannot equal the
+  link's reference.
+- `memoType`: `"text"` (default, up to 28 bytes), `"id"` or `"hash"` (64 hex
+  characters). Not allowed without `memo`.
+
+Unknown fields are refused.
+
+**201**
+```json
+{
+  "refundId": "rfd_k8s2n9f01x",
+  "xdr": "AAAAAgAAAAA...",
+  "networkPassphrase": "Test SDF Network ; September 2015",
+  "expiresAt": 1792939257000
+}
+```
+`expiresAt` is epoch milliseconds, when the transaction's time bound ends.
+
+| Status | `error` | When | What to do |
+| --- | --- | --- | --- |
+| `400` | `invalid_body` | The body does not have the shape above (`issues` lists fields) | Fix the body |
+| `400` | `invalid_payment` | `payment` is not `<txHash>:<operationId>` | Fix it |
+| `400` | `invalid_memo` | The memo does not fit its type, or `memoType` came without `memo` | Fix the memo |
+| `400` | `invalid_refund_amount` | Not a positive amount with at most 7 decimals (`reason` says which) | Fix the amount |
+| `401` | `unauthorized` | Missing or invalid credential | Sign in again |
+| `403` | `missing_scope` | API key lacks `refunds:initiate` | Use a key with the scope |
+| `404` | `not_found` | Unknown link or payment | Check the ids |
+| `409` | `refund_exceeds_refundable` | More than the payment has left; `refundable` holds what is left | Ask for that or less |
+| `409` | `request_in_progress` | Another request with the same `Idempotency-Key` is running | Wait, retry with the same key |
+| `409` | `idempotency_key_reuse` | The key was used with a different body | Use a new key |
+| `422` | `refund_destination_cannot_receive` | The preflight fails, or a required memo is missing (`reason: "memo_required"`) | Follow the preflight table; send the buyer's memo |
+| `501` | `refunds_disabled` | `REFUNDS_ENABLED` is off | Do not retry |
+
+---
+
+## `POST /links/:id/refunds/:refundId/submit`
+
+Relays the seller-signed refund. Strict-rate-limited. The signed envelope must be
+the prepared transaction: one `payment` operation, the seller's wallet as source,
+the stored destination, asset, amount and memo, and the same transaction hash.
+
+**Request**
+```json
+{ "signedXdr": "AAAAAgAAAAA..." }
+```
+
+**200**: Horizon took it (`outcome: "submitted"`), or this exact transaction had
+already been submitted (`"replayed"`).
+```json
+{
+  "refund": { "id": "rfd_k8s2n9f01x", "status": "submitted", "...": "..." },
+  "txHash": "c458a2d169b183fe7d8e20e8b2649a3c94297a7e127395a1a1f33f81e8c159df",
+  "outcome": "submitted"
+}
+```
+
+**202**: same body with `outcome: "unknown"`. Horizon gave no definite answer
+(timeout, 5xx, `tx_bad_seq`). The transaction may still apply, so the refund
+stays `submitted` and the poller settles it from the ledger. **Do not prepare a
+second refund for the same money.**
+
+| Status | `error` | When | What to do |
+| --- | --- | --- | --- |
+| `400` | `invalid_body` | `signedXdr` is missing | Send it |
+| `400` | `malformed_xdr` | It does not parse | Send the signed envelope as base64 |
+| `400` | `fee_bump_not_supported` | A fee-bump envelope | Send a plain transaction |
+| `400` | `invalid_operations`, `source_mismatch`, `transaction_mismatch` | The envelope is not the prepared transaction (`field` names what differs) | Sign exactly the XDR that was returned |
+| `401` | `unauthorized` | Missing or invalid credential | Sign in again |
+| `403` | `missing_scope` | API key lacks `refunds:initiate` | Use a key with the scope |
+| `404` | `not_found` | Unknown link or refund | Check the ids |
+| `409` | `refund_expired` | Not submitted in time | Prepare a new refund |
+| `409` | `refund_not_prepared` | The refund already moved on (`status`, `failureReason`) | Read the refund list |
+| `409` | `payment_rejected` | Horizon rejected it (`reason`, `resultCodes`); the refund is `failed` | Fix the cause, prepare a new refund |
+| `501` | `refunds_disabled` | `REFUNDS_ENABLED` is off | Do not retry |
+
+---
+
+## `GET /links/:id/refunds`
+
+Every refund of the link, with totals. Reading releases unsigned refunds that
+have expired.
+
+**200**
+```json
+{
+  "refunds": [
+    {
+      "id": "rfd_k8s2n9f01x",
+      "linkId": "lnk_ueeh4nl1m1",
+      "sellerId": "sel_1",
+      "paymentTxHash": "b166269ace8a96efe8356f966141c2a11b65e9c0f997cb2ba8cf1517f6cc8ee7",
+      "paymentOperationId": "10157597659137",
+      "destination": "GA2C5RFPE6GCKMY3US5PAB6UZLKIGAHWKXX2G65SPOD2VUQ22APC72XG",
+      "destinationMuxedId": null,
+      "memo": "refund pl_m2o9yvvllj7x",
+      "memoType": "text",
+      "amount": "0.5",
+      "asset": { "code": "USDC", "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5" },
+      "status": "confirmed",
+      "unsignedTxHash": "c458a2d169b183fe7d8e20e8b2649a3c94297a7e127395a1a1f33f81e8c159df",
+      "txHash": "c458a2d169b183fe7d8e20e8b2649a3c94297a7e127395a1a1f33f81e8c159df",
+      "failureReason": null,
+      "createdAt": 1792938957657,
+      "updatedAt": 1792938965000
+    }
+  ],
+  "summary": { "refundedAmount": "0.5", "pendingAmount": "0", "fullyRefunded": false }
+}
+```
+- `summary.refundedAmount`: confirmed refunds.
+- `summary.pendingAmount`: refunds that are `prepared` or `submitted`.
+- `summary.fullyRefunded`: every payment on the link is refunded in full by
+  confirmed refunds.
+
+| Status | `error` | When |
+| --- | --- | --- |
+| `401` | `unauthorized` | Missing or invalid credential |
+| `403` | `missing_scope` | API key lacks `refunds:initiate` |
+| `404` | `not_found` | Unknown link, or another seller's link |
+| `501` | `refunds_disabled` | `REFUNDS_ENABLED` is off |
+
+---
+
+## Invoices
+
+> **Behind `INVOICES_ENABLED`:** the `/invoices` routes below are on `dev` and answer 501 `invoices_disabled` unless the flag is on (it is off by default on a public network and on by default on testnet and local development). Downloading an invoice as a PDF (`GET /invoices/:id/pdf`) is still *(planned)*.
+
+Invoices allow merchants to bill clients with itemized line items, due dates, and
+sequential invoice numbers (`INV-0001`, `INV-0002`). When an invoice is issued,
+Quay creates an underlying non-expiring payment link; the client pays through the
+standard Quay checkout (`/pay/:linkId`), so settlement, matching, and receipts
+reuse the existing payment infrastructure.
+
+### Feature flag
+
+Invoices are gated by `INVOICES_ENABLED` (API) and `NEXT_PUBLIC_INVOICES_ENABLED` (web); see `.env.example`.
+While the flag is disabled, every `/invoices` route answers **501 `invoices_disabled`**:
+```json
+{
+  "error": "invoices_disabled",
+  "message": "Invoices are not enabled on this deployment."
+}
+```
+This is a deployment capability check; clients must not retry. In production/mainnet,
+invoices remain disabled until end-to-end verification passes.
+
+### Invoice lifecycle
+
+An invoice stores one of three base states:
+- **`draft`** — newly created invoice. Line items, client info, and due date can be edited;
+  drafts can be deleted. No invoice number or payment link exists yet.
+- **`open`** — issued invoice. An immutable invoice number is allocated and a payment link
+  is created. An issued invoice cannot be edited; it can only be voided.
+- **`void`** — cancelled invoice. The underlying payment link is cancelled.
+
+Invoice status reported by the API is **derived dynamically** from the stored state,
+the underlying payment link status, and the current time:
+- `draft` — stored state is `draft`.
+- `open` — stored state is `open`, link is active/unpaid, and `now <= dueAt`.
+- `paid` — stored state is `open` and the underlying link is `paid` or in an `offramp_*` state.
+- `overdue` — stored state is `open`, link is unpaid/underpaid, and `now > dueAt`. An overdue
+  invoice remains fully payable through its link.
+- `void` — stored state is `void`, or the underlying link was cancelled.
+
+### Client personal data & privacy
+
+Invoices record client details:
+- `clientName` — stored in plaintext; rendered in invoice PDFs and displayed on the public
+  invoice page (`GET /invoices/:id/public`) to anyone holding the invoice URL.
+- `clientEmail` and `clientAddress` — encrypted at rest using AES-256-GCM (`WEBHOOK_SECRET_ENCRYPTION_KEY`).
+  They are **never** returned on the public invoice endpoint. The seller's own routes decrypt them
+  (create, edit, issue, void, read and list responses), and each such response is recorded in the
+  PII access log as `invoice.client.write` or `invoice.client.read` (field names only, never
+  values). A response stored for `Idempotency-Key` replay is encrypted too. The client address is
+  also printed in authorized PDF downloads (`GET /invoices/:id/pdf`, *planned*).
+- Invoices are accounting records and are retained indefinitely; erasing a seller profile
+  (`DELETE /seller/profile`) does **not** erase invoice records or client data. See [`PRIVACY.md`](PRIVACY.md).
+
+---
+
+## `POST /invoices`
+
+**Requires auth** and the `invoices:write` scope. Creates a new invoice in `draft` status.
+Does not allocate an invoice number or create a payment link.
+Honours [`Idempotency-Key`](#idempotency). Uses strict rate limiting.
+
+**Request**
+```json
+{
+  "clientName": "Acme Corp",
+  "clientEmail": "billing@acme.com",
+  "clientAddress": "123 Market St, Suite 400, San Francisco, CA 94105",
+  "notes": "Net 30 payment terms.",
+  "assetCode": "USDC",
+  "dueAt": 1793544000000,
+  "lineItems": [
+    {
+      "description": "Backend integration consulting",
+      "quantity": 10,
+      "unitPrice": "150.00"
+    },
+    {
+      "description": "Deployment review",
+      "quantity": 1,
+      "unitPrice": "500.00"
+    }
+  ]
+}
+```
+- `clientName` — required string, 1–120 characters.
+- `clientEmail` — optional valid email string.
+- `clientAddress` — optional string, &le; 500 characters.
+- `notes` — optional string, &le; 1000 characters.
+- `assetCode` — `"USDC"` or `"XLM"`.
+- `dueAt` — required epoch milliseconds timestamp. Must be in the future and &le; 365 days out.
+- `lineItems` — array of 1 to 50 items:
+  - `description` — string, 1–200 characters.
+  - `quantity` — positive integer, 1 to 100,000.
+  - `unitPrice` — positive decimal string with at most 7 decimals.
+
+**201**
+```json
+{
+  "invoice": {
+    "id": "inv_k9x2m1p04z",
+    "sellerId": "sel_01h7x2...",
+    "number": null,
+    "linkId": null,
+    "clientName": "Acme Corp",
+    "clientEmail": "billing@acme.com",
+    "clientAddress": "123 Market St, Suite 400, San Francisco, CA 94105",
+    "notes": "Net 30 payment terms.",
+    "assetCode": "USDC",
+    "lineItems": [
+      {
+        "description": "Backend integration consulting",
+        "quantity": 10,
+        "unitPrice": "150.00"
+      },
+      {
+        "description": "Deployment review",
+        "quantity": 1,
+        "unitPrice": "500.00"
+      }
+    ],
+    "total": "2000.00",
+    "state": "draft",
+    "status": "draft",
+    "issuedAt": null,
+    "dueAt": 1793544000000,
+    "overdueNotifiedAt": null,
+    "createdAt": 1792938957657,
+    "updatedAt": 1792938957657
+  }
+}
+```
+
+| Status | `error` | When | What the client should do |
+| --- | --- | --- | --- |
+| `400` | `invalid_body` | Validation failed (missing required fields, past `dueAt`, invalid email, >50 line items, or non-positive unit price) | Fix the request body per `issues` |
+| `401` | `unauthorized` | Missing or invalid credential | Sign in again |
+| `403` | `missing_scope` | API key lacks `invoices:write` | Use an API key with the scope |
+| `409` | `request_in_progress` | Concurrent request with the same `Idempotency-Key` is still executing | Wait and retry with the same key |
+| `409` | `idempotency_key_reuse` | Same `Idempotency-Key` reused with a different request body | Use a new idempotency key |
+| `501` | `invoices_disabled` | `INVOICES_ENABLED` is off on this deployment | Do not retry |
+
+---
+
+## `PATCH /invoices/:id`
+
+**Requires auth** and the `invoices:write` scope. Updates a `draft` invoice.
+Issued (`open`, `paid`, `overdue`) or `void` invoices cannot be modified.
+
+**Request**
+Same fields as `POST /invoices`, all optional. Sending `lineItems` replaces them all and recomputes
+the total. `clientEmail`, `clientAddress` and `notes` can be set to `null` to clear them.
+
+**200** — returns the updated invoice object.
+
+| Status | `error` | When | What the client should do |
+| --- | --- | --- | --- |
+| `400` | `invalid_body` | Validation failed | Fix the request body |
+| `401` | `unauthorized` | Missing or invalid credential | Sign in again |
+| `403` | `missing_scope` | API key lacks `invoices:write` | Use an API key with the scope |
+| `404` | `not_found` | Invoice not found, or belongs to another seller | Check the invoice id |
+| `409` | `invoice_not_draft` | Invoice has already been issued or voided | Void and create a new invoice instead |
+| `501` | `invoices_disabled` | `INVOICES_ENABLED` is off | Do not retry |
+
+---
+
+## `DELETE /invoices/:id`
+
+**Requires auth** and the `invoices:write` scope. Deletes a `draft` invoice.
+Issued invoices cannot be deleted; use `POST /invoices/:id/void` instead.
+
+**204** — no body.
+
+| Status | `error` | When | What the client should do |
+| --- | --- | --- | --- |
+| `401` | `unauthorized` | Missing or invalid credential | Sign in again |
+| `403` | `missing_scope` | API key lacks `invoices:write` | Use an API key with the scope |
+| `404` | `not_found` | Invoice not found, or belongs to another seller | Check the invoice id |
+| `409` | `invoice_not_draft` | Invoice has already been issued or voided | Void the invoice instead |
+| `501` | `invoices_disabled` | `INVOICES_ENABLED` is off | Do not retry |
+
+---
+
+## `POST /invoices/:id/issue`
+
+**Requires auth** and the `invoices:write` scope. Issues a `draft` invoice:
+1. Performs the seller wallet trustline preflight. If the seller wallet cannot receive the asset, the invoice remains a draft, no number is used, and the call returns 422.
+2. Claims the draft (so of two concurrent issues of the same draft exactly one wins, the other gets 409 `invoice_not_draft`).
+3. Allocates the next sequential invoice number for the seller (e.g. `INV-0001`) from an atomic per-seller counter. Numbers are never reused: if the link cannot be created after a number was taken, the invoice goes back to a draft and that number is skipped.
+4. Creates the underlying payment link with title `Invoice INV-0001`, the exact total (computed from the line items in integer stroops) and no expiry.
+5. Sets `state: "open"`, `issuedAt: now`, and `number` / `linkId`.
+
+Issuing is not repeatable: issuing an invoice that is already issued is a 409, never a second link.
+
+**Request**
+No request body.
+
+**200**
+```json
+{
+  "invoice": {
+    "id": "inv_k9x2m1p04z",
+    "number": "INV-0001",
+    "linkId": "lnk_ueeh4nl1m1",
+    "clientName": "Acme Corp",
+    "clientEmail": "billing@acme.com",
+    "clientAddress": "123 Market St, Suite 400, San Francisco, CA 94105",
+    "notes": "Net 30 payment terms.",
+    "assetCode": "USDC",
+    "lineItems": [
+      {
+        "description": "Backend integration consulting",
+        "quantity": 10,
+        "unitPrice": "150.00"
+      },
+      {
+        "description": "Deployment review",
+        "quantity": 1,
+        "unitPrice": "500.00"
+      }
+    ],
+    "total": "2000.00",
+    "state": "open",
+    "status": "open",
+    "issuedAt": 1792939000000,
+    "dueAt": 1793544000000,
+    "overdueNotifiedAt": null,
+    "createdAt": 1792938957657,
+    "updatedAt": 1792939000000
+  }
+}
+```
+
+| Status | `error` | When | What the client should do |
+| --- | --- | --- | --- |
+| `401` | `unauthorized` | Missing or invalid credential | Sign in again |
+| `403` | `missing_scope` | API key lacks `invoices:write` | Use an API key with the scope |
+| `404` | `not_found` | Invoice not found, or belongs to another seller | Check the invoice id |
+| `409` | `invoice_not_draft` | Invoice is already issued or void | Do not re-issue |
+| `422` | `destination_cannot_receive` | Seller wallet trustline preflight check failed | Add the asset trustline to the seller wallet, then retry issuing |
+| `501` | `invoices_disabled` | `INVOICES_ENABLED` is off | Do not retry |
+
+---
+
+## `POST /invoices/:id/void`
+
+**Requires auth** and the `invoices:write` scope. Voids an `open` or `overdue` invoice.
+Cancels the underlying payment link so it can no longer be paid.
+An invoice whose payment link is already paid (or in an off-ramp state) cannot be voided.
+Voiding an invoice that is already void is a no-op and returns it again.
+
+**Request**
+No request body.
+
+**200** — returns the invoice with `state: "void"` and `status: "void"`.
+
+| Status | `error` | When | What the client should do |
+| --- | --- | --- | --- |
+| `401` | `unauthorized` | Missing or invalid credential | Sign in again |
+| `403` | `missing_scope` | API key lacks `invoices:write` | Use an API key with the scope |
+| `404` | `not_found` | Invoice not found, or belongs to another seller | Check the invoice id |
+| `409` | `invoice_already_paid` | Invoice has already been paid | Cannot void a settled invoice; issue a refund if needed |
+| `409` | `invoice_not_issued` | Invoice is a draft | Edit or delete the draft instead |
+| `501` | `invoices_disabled` | `INVOICES_ENABLED` is off | Do not retry |
+
+---
+
+## `GET /invoices`
+
+**Requires auth** and the `invoices:read` scope. Lists invoices for the authenticated seller.
+
+**Query parameters**
+- `status` — optional filter: `draft`, `open`, `paid`, `overdue`, `void`.
+- `cursor` — the `nextCursor` of the previous page.
+- `limit` — max items to return, 1 to 200 (default 50).
+
+Newest first. The status is derived, so a `status` filter is applied while paging: a page can be
+filled from several stored pages, and `nextCursor` says where to continue (`null` when there is
+no more). A bad `status`, `cursor` or `limit` is `400 invalid_query`.
+
+```
+GET /invoices?status=open&limit=10
+```
+
+**200** — each item is the same full seller view as `GET /invoices/:id`.
+```json
+{
+  "invoices": [ { "id": "inv_k9x2m1p04z", "number": "INV-0001", "status": "open", "...": "..." } ],
+  "nextCursor": null
+}
+```
+
+| Status | `error` | When | What the client should do |
+| --- | --- | --- | --- |
+| `401` | `unauthorized` | Missing or invalid credential | Sign in again |
+| `403` | `missing_scope` | API key lacks `invoices:read` | Use an API key with the scope |
+| `501` | `invoices_disabled` | `INVOICES_ENABLED` is off | Do not retry |
+
+---
+
+## `GET /invoices/:id`
+
+**Requires auth** and the `invoices:read` scope. Returns the full seller view of the invoice,
+including decrypted client email and address.
+
+**200** — full invoice object.
+
+| Status | `error` | When | What the client should do |
+| --- | --- | --- | --- |
+| `401` | `unauthorized` | Missing or invalid credential | Sign in again |
+| `403` | `missing_scope` | API key lacks `invoices:read` | Use an API key with the scope |
+| `404` | `not_found` | Invoice not found, or belongs to another seller | Check the invoice id |
+| `501` | `invoices_disabled` | `INVOICES_ENABLED` is off | Do not retry |
+
+---
+
+## `GET /invoices/:id/public`
+
+**Public — no auth.** The buyer-facing view of an issued invoice.
+Returns a safe whitelist of fields needed to review and pay the invoice.
+Returns `404` for draft invoices (drafts are seller-private).
+
+> **Privacy guarantee:** Shows `clientName` to anyone holding the link, but **never** exposes
+> `clientEmail` or `clientAddress`.
+
+**200**
+```json
+{
+  "number": "INV-0001",
+  "sellerName": "Creative Studio",
+  "clientName": "Acme Corp",
+  "lineItems": [
+    {
+      "description": "Backend integration consulting",
+      "quantity": 10,
+      "unitPrice": "150.00"
+    },
+    {
+      "description": "Deployment review",
+      "quantity": 1,
+      "unitPrice": "500.00"
+    }
+  ],
+  "total": "2000.00",
+  "assetCode": "USDC",
+  "issuedAt": 1792939000000,
+  "dueAt": 1793544000000,
+  "status": "open",
+  "linkId": "lnk_ueeh4nl1m1"
+}
+```
+
+Exactly these fields, nothing else: no id, seller id, client email, client address or notes.
+`linkId` is the payment link to pay at `/pay/:linkId`. Rate-limited per client address.
+
+| Status | `error` | When | What the client should do |
+| --- | --- | --- | --- |
+| `404` | `not_found` | Unknown invoice, or invoice is in `draft` state | Check the invoice id |
+| `501` | `invoices_disabled` | `INVOICES_ENABLED` is off | Do not retry |
+
+---
+
+## `GET /invoices/:id/pdf` *(planned)*
+
+**Requires auth** and the `invoices:read` scope. Downloads the issued invoice as an
+`application/pdf` document.
+
+Records `invoice.client.read` in the PII access log (`pii_audit`) because the PDF
+decrypts and prints the client's billing address.
+
+Draft invoices cannot be rendered as PDF (returns `409 invoice_not_issued`).
+
+**Headers**
+- `Content-Type: application/pdf`
+- `Content-Disposition: attachment; filename="INV-0001.pdf"`
+
+**200** — binary PDF buffer starting with `%PDF-`.
+
+| Status | `error` | When | What the client should do |
+| --- | --- | --- | --- |
+| `401` | `unauthorized` | Missing or invalid credential | Sign in again |
+| `403` | `missing_scope` | API key lacks `invoices:read` | Use an API key with the scope |
+| `404` | `not_found` | Invoice not found, or belongs to another seller | Check the invoice id |
+| `409` | `invoice_not_issued` | Invoice is in `draft` status | Issue the invoice before downloading PDF |
+| `501` | `invoices_disabled` | `INVOICES_ENABLED` is off | Do not retry |
 
 ---
 
@@ -1819,7 +2508,7 @@ searchable prefix).
 ```
 - `name` — required, string (1–120 characters).
 - `env` — optional, `"live"` (default) or `"test"`. Cosmetic prefix tag (`ak_live_...` vs `ak_test_...`).
-- `scopes` — optional, comma-separated list of scopes. Defaults to `links:read,links:write,webhooks:manage`. Sensitive scopes (`offramp:initiate` and `api-keys:manage`) must be requested explicitly. When creating a key using an existing API key, requested scopes must be a subset of the calling key's scopes.
+- `scopes` — optional, comma-separated list of scopes. Defaults to `links:read,links:write,webhooks:manage,invoices:read,invoices:write`. Sensitive scopes (`offramp:initiate` and `api-keys:manage`) must be requested explicitly. When creating a key using an existing API key, requested scopes must be a subset of the calling key's scopes.
 
 **201**
 ```json
@@ -1870,7 +2559,7 @@ Authorization: Bearer <token>
     }
   ],
   "availableScopes": ["links:read", "links:write", "webhooks:manage", "api-keys:manage", "offramp:initiate"],
-  "defaultScopes": ["links:read", "links:write", "webhooks:manage"]
+  "defaultScopes": ["links:read", "links:write", "webhooks:manage", "invoices:read", "invoices:write"]
 }
 ```
 
@@ -2071,12 +2760,15 @@ registered URL.
 | `link.cancelled`        | seller voided the link                              |
 | `link.expired`          | TTL elapsed before payment confirmed                |
 | `payment.unmatched`     | a payment arrived matching an expired or cancelled link |
+| `invoice.overdue`       | *(Planned, behind `INVOICES_ENABLED`)* an issued, unpaid invoice reaches its due date (`now > dueAt`) without payment |
 | `offramp.settled`       | a cash-out job settled                              |
 | `offramp.failed`        | a cash-out job failed                               |
 | `offramp.transfer_required` | anchor has published deposit instructions; the seller's wallet must send USDC to the anchor to fund the withdrawal |
 | `kyc.accepted`          | anchor accepted seller's KYC submission             |
 | `kyc.rejected`          | anchor rejected seller's KYC submission             |
 | `kyc.needs_info`        | anchor requested additional/missing fields          |
+| `link.refunded`         | a refund was confirmed on the ledger (extras: `refundId`, `refundAmount`, `refundTxHash`, `refundDestination`, `paymentTxHash`, `refundedTotal`, `fullyRefunded`) |
+| `refund.failed`         | a submitted refund failed (extras: `refundId`, `refundAmount`, `reason`) |
 
 ### Body
 
@@ -2125,6 +2817,84 @@ The `transfer` object contains the SEP-6 deposit instructions the seller's walle
     "overpaid": false
   },
   "id": "lnk_...",
+  "sentAt": "2026-06-19T12:00:00.000Z"
+}
+```
+
+#### Invoice events (`invoice.overdue`) *(planned)*
+Fired once when an issued, unpaid invoice reaches its due date (`now > dueAt`).
+```json
+{
+  "event": "invoice.overdue",
+  "data": {
+    "invoiceId": "inv_k9x2m1p04z",
+    "number": "INV-0001",
+    "linkId": "lnk_ueeh4nl1m1",
+    "total": "150.00",
+    "paidAmount": "0",
+    "asset": { "code": "USDC", "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5" },
+    "dueAt": 1793544000000
+  },
+  "id": "lnk_ueeh4nl1m1",
+  "sentAt": "2026-06-19T12:00:00.000Z"
+}
+```
+
+**Note on invoice settlement:** When a buyer pays an invoice, settlement is signalled by
+the standard `link.paid` webhook for the invoice's underlying payment link (`linkId`).
+There is deliberately **no separate `invoice.paid` event**, preventing duplicate webhook
+processing by accounting integrations.
+
+The `invoice.overdue` payload contains **no client personal data** (no client name, email, or address).
+`id` in the webhook delivery record matches `linkId`, so delivery history appears on the link.
+
+#### Body for `link.refunded`
+Sent when a submitted refund is confirmed on the ledger (only while `REFUNDS_ENABLED` is on).
+```json
+{
+  "event": "link.refunded",
+  "data": {
+    "linkId": "lnk_ueeh4nl1m1",
+    "reference": "pl_m2o9yvvllj7x",
+    "status": "paid",
+    "amount": "2.00",
+    "paidAmount": "2.00",
+    "asset": { "code": "USDC", "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5" },
+    "txHash": "b166269ace8a96efe8356f966141c2a11b65e9c0f997cb2ba8cf1517f6cc8ee7",
+    "refundId": "rfd_k8s2n9f01x",
+    "refundAmount": "0.50",
+    "refundTxHash": "c458a2d169b183fe7d8e20e8b2649a3c94297a7e127395a1a1f33f81e8c159df",
+    "refundDestination": "GA2C5RFPE6GCKMY3US5PAB6UZLKIGAHWKXX2G65SPOD2VUQ22APC72XG",
+    "paymentTxHash": "b166269ace8a96efe8356f966141c2a11b65e9c0f997cb2ba8cf1517f6cc8ee7",
+    "refundedTotal": "0.50",
+    "fullyRefunded": false
+  },
+  "id": "lnk_ueeh4nl1m1",
+  "sentAt": "2026-06-19T12:00:00.000Z"
+}
+```
+`txHash` in the base payload remains the **payment** transaction hash so existing consumers
+are not misled; the refund transaction hash is provided in `refundTxHash`.
+
+#### Body for `refund.failed`
+Sent when a submitted refund fails, at submission or on the ledger. Unsigned `prepared` refunds that expire
+without being submitted do not fire this event.
+```json
+{
+  "event": "refund.failed",
+  "data": {
+    "linkId": "lnk_ueeh4nl1m1",
+    "reference": "pl_m2o9yvvllj7x",
+    "status": "paid",
+    "amount": "2.00",
+    "paidAmount": "2.00",
+    "asset": { "code": "USDC", "issuer": "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5" },
+    "txHash": "b166269ace8a96efe8356f966141c2a11b65e9c0f997cb2ba8cf1517f6cc8ee7",
+    "refundId": "rfd_k8s2n9f01x",
+    "refundAmount": "0.50",
+    "reason": "payment_rejected"
+  },
+  "id": "lnk_ueeh4nl1m1",
   "sentAt": "2026-06-19T12:00:00.000Z"
 }
 ```
