@@ -246,135 +246,23 @@
       ],
       "lastError": null
     },
-    "synthetic": {
-      "consecutiveFailures": 440,
-      "lastStatus": "down",
-      "lastCheckedAt": "2026-08-18T06:18:10.349Z",
+    "mainnet-api": {
+      "consecutiveFailures": 0,
+      "lastStatus": "up",
+      "lastCheckedAt": "2026-12-02T08:02:38.816Z",
       "today": {
-        "date": "2026-08-18",
-        "up": 0,
-        "down": 8
+        "date": "2026-12-02",
+        "up": 1,
+        "down": 0
       },
       "history": [
         {
-          "date": "2026-07-28",
+          "date": "2026-12-01",
           "up": 0,
-          "down": 3
-        },
-        {
-          "date": "2026-07-29",
-          "up": 0,
-          "down": 13
-        },
-        {
-          "date": "2026-07-30",
-          "up": 10,
-          "down": 4
-        },
-        {
-          "date": "2026-07-31",
-          "up": 0,
-          "down": 12
-        },
-        {
-          "date": "2026-08-01",
-          "up": 0,
-          "down": 16
-        },
-        {
-          "date": "2026-08-02",
-          "up": 0,
-          "down": 17
-        },
-        {
-          "date": "2026-08-03",
-          "up": 0,
-          "down": 11
-        },
-        {
-          "date": "2026-08-04",
-          "up": 0,
-          "down": 12
-        },
-        {
-          "date": "2026-08-05",
-          "up": 0,
-          "down": 13
-        },
-        {
-          "date": "2026-08-06",
-          "up": 0,
-          "down": 6
-        },
-        {
-          "date": "2026-08-07",
-          "up": 0,
-          "down": 23
-        },
-        {
-          "date": "2026-08-08",
-          "up": 0,
-          "down": 35
-        },
-        {
-          "date": "2026-08-09",
-          "up": 0,
-          "down": 32
-        },
-        {
-          "date": "2026-08-10",
-          "up": 0,
-          "down": 21
-        },
-        {
-          "date": "2026-08-11",
-          "up": 0,
-          "down": 23
-        },
-        {
-          "date": "2026-08-12",
-          "up": 0,
-          "down": 21
-        },
-        {
-          "date": "2026-08-13",
-          "up": 0,
-          "down": 21
-        },
-        {
-          "date": "2026-08-14",
-          "up": 0,
-          "down": 26
-        },
-        {
-          "date": "2026-08-15",
-          "up": 0,
-          "down": 52
-        },
-        {
-          "date": "2026-08-16",
-          "up": 0,
-          "down": 51
-        },
-        {
-          "date": "2026-08-17",
-          "up": 0,
-          "down": 40
+          "down": 1
         }
       ],
-      "lastError": "POST https://quay-api.onrender.com/links -> HTTP 401 (expected 201)"
-    },
-    "mainnet-api": {
-      "consecutiveFailures": 1,
-      "lastStatus": "down",
-      "lastCheckedAt": "2026-12-01T10:12:59.102Z",
-      "today": {
-        "date": "2026-12-01",
-        "up": 0,
-        "down": 1
-      },
-      "history": [],
-      "lastError": "This operation was aborted"
+      "lastError": null
     }
   }
 }
