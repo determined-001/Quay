@@ -77,6 +77,10 @@ export default defineConfig({
             // keypair (nothing looks this wallet up in test mode).
             DEFAULT_SELLER_WALLET: "GB4UZMDW2P4WITZ3DFPFIU6B7NRHBDDP5UQ2BUENI3LJQOX2YC2U7FJB",
             DEFAULT_SELLER_NAME: "E2E Seller",
+            // Invoices default on for testnet; stated here so the invoice
+            // loop (issue 5.55) never depends on that default. This is the
+            // local stack's flag only: render.mainnet.yaml is untouched.
+            INVOICES_ENABLED: "true",
           },
         },
         {
@@ -95,6 +99,8 @@ export default defineConfig({
             // The wallet button is where the asset choice appears; the embed
             // layout spec (issue 5.49) needs it on.
             NEXT_PUBLIC_ENABLE_WALLET_PAY: "true",
+            // The invoice pages and dashboard view are dark without it (issue 8.31).
+            NEXT_PUBLIC_INVOICES_ENABLED: "true",
             NEXT_TELEMETRY_DISABLED: "1",
           },
         },
