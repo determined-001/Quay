@@ -691,6 +691,12 @@ has rules of its own:
   submitted plus twice `PATH_PAYMENTS_MAX_SLIPPAGE_BPS`. The API asks Horizon for
   that price itself.
 
+When the link has an expiry, the transaction of either kind must not outlive
+it: `timeBounds.maxTime` is set, and is no later than the link's `expiresAt` plus
+30 seconds. Otherwise the answer is `400 payment_outlives_link`. A payment made
+from a SEP-7 `pay` URI is not covered: that request type cannot carry time
+bounds, so the wallet chooses them.
+
 A strict-send path payment (`path_payment_strict_send`) is never accepted: it
 fixes what the buyer spends and can deliver less than the link asks for. With
 the switch off none of this applies, and only a plain payment is accepted.
@@ -708,7 +714,9 @@ the switch off none of this applies, and only a plain payment is accepted.
 **400** — malformed XDR, fee-bump envelope, or a transaction containing anything
 other than exactly one payment operation (or, with path payments on, one
 strict-receive path payment). Also a path payment that sends the link's own
-asset, has no `timeBounds.maxTime`, or expires too late.
+asset, has no `timeBounds.maxTime`, or expires too late. `payment_outlives_link`
+when the link expires and the transaction has no `timeBounds.maxTime` or one
+past the expiry.
 
 **409** — the link is unavailable, or the transaction does not match the link.
 A Horizon rejection returns `{ "error": "payment_rejected", "reason": "...", "detail": "..." }`,

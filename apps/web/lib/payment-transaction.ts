@@ -1,4 +1,4 @@
-import type { AssetRef } from "@checkout/core";
+import { txMaxTime, type AssetRef } from "@checkout/core";
 import type { PayOption } from "./api";
 
 type StellarSdk = typeof import("@stellar/stellar-sdk");
@@ -24,6 +24,10 @@ export interface PaymentTransactionInput {
    * in the link's own asset, the transaction is a plain payment.
    */
   option?: PayOption | null;
+  /** When the link expires, epoch ms; `null` if it never does. */
+  expiresAt: number | null;
+  /** The time now on the server's clock (`serverNow()`), epoch ms. */
+  nowMs: number;
 }
 
 /** Same asset means same code AND same issuer: "USDC" on its own is ambiguous. */
@@ -50,19 +54,27 @@ export function isPathOption(option: PayOption | null | undefined, linkAsset: As
  * the transaction cannot land later at a worse price. The memo and the
  * destination are the plain payment's.
  *
+ * Neither outlives the link: `maxTime` is cut off at `expiresAt`, so a payment
+ * cannot land after the link has expired. Returns `null`, and builds nothing,
+ * once it has.
+ *
  * Pure: the SDK is passed in, because the checkout loads it only once the
  * buyer chooses to pay from a wallet.
  */
-export function buildPaymentTransaction(stellar: StellarSdk, input: PaymentTransactionInput): string {
+export function buildPaymentTransaction(stellar: StellarSdk, input: PaymentTransactionInput): string | null {
   const toAsset = (ref: AssetRef) =>
     ref.issuer === null ? stellar.Asset.native() : new stellar.Asset(ref.code, ref.issuer);
   const source = new stellar.Account(input.source.address, input.source.sequence);
   const fee = String(input.feeStroops);
+  const { nowMs, expiresAt } = input;
 
   if (!isPathOption(input.option, input.asset)) {
+    const maxTime = txMaxTime({ nowMs, timeoutSecs: PLAIN_PAYMENT_TIMEOUT_SECONDS, expiresAt });
+    if (maxTime === null) return null;
     const builder = new stellar.TransactionBuilder(source, {
       fee,
       networkPassphrase: input.networkPassphrase,
+      timebounds: { minTime: 0, maxTime },
     }).addOperation(
       stellar.Operation.payment({
         destination: input.destination,
@@ -71,14 +83,18 @@ export function buildPaymentTransaction(stellar: StellarSdk, input: PaymentTrans
       }),
     );
     if (input.memo) builder.addMemo(stellar.Memo.text(input.memo));
-    return builder.setTimeout(PLAIN_PAYMENT_TIMEOUT_SECONDS).build().toXDR();
+    return builder.build().toXDR();
   }
 
   const option = input.option;
+  if (expiresAt !== null && expiresAt <= nowMs) return null;
   const builder = new stellar.TransactionBuilder(source, {
     fee,
     networkPassphrase: input.networkPassphrase,
-    timebounds: { minTime: 0, maxTime: Math.floor(option.expiresAt / 1000) },
+    timebounds: {
+      minTime: 0,
+      maxTime: Math.floor(Math.min(option.expiresAt, expiresAt ?? option.expiresAt) / 1000),
+    },
   }).addOperation(
     stellar.Operation.pathPaymentStrictReceive({
       sendAsset: toAsset(option.sourceAsset),

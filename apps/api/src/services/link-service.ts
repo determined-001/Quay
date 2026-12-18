@@ -1071,6 +1071,16 @@ export class LinkService {
       }
     }
 
+    // A transaction for an expiring link must not be able to reach the ledger
+    // long after it: one with no `maxTime`, or a distant one, can be held back
+    // and submitted when the order it pays for is gone.
+    if (link.expiresAt !== null) {
+      const maxTime = Number(tx.timeBounds?.maxTime ?? 0);
+      if (maxTime === 0 || maxTime * 1000 > link.expiresAt + PATH_EXPIRY_GRACE_MS) {
+        throw new HttpError(400, "payment_outlives_link");
+      }
+    }
+
     if (pathPayment) await this.assertPathPaymentIsBounded(tx, pathPayment, link, paths!, log);
 
     const server = new Horizon.Server(this.deps.stellar.horizonUrl);

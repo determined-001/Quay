@@ -76,3 +76,25 @@ export interface PaymentLink {
   createdAt: number;
   updatedAt: number;
 }
+
+/**
+ * The `maxTime` (epoch seconds) to put on a transaction built at `nowMs`: its
+ * usual lifetime, cut off at the link's expiry, so it cannot reach the ledger
+ * after the link is gone. `null` once the link has expired: build nothing.
+ *
+ * `nowMs` and `expiresAt` are both epoch ms on the server's clock.
+ */
+export function txMaxTime({
+  nowMs,
+  timeoutSecs,
+  expiresAt,
+}: {
+  nowMs: number;
+  timeoutSecs: number;
+  expiresAt: number | null;
+}): number | null {
+  const latest = Math.floor(nowMs / 1000) + timeoutSecs;
+  if (expiresAt === null) return latest;
+  if (expiresAt <= nowMs) return null;
+  return Math.min(latest, Math.floor(expiresAt / 1000));
+}

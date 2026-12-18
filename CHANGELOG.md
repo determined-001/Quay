@@ -18,6 +18,11 @@ operator or integrator can observe are repeated here.
 
 ### Breaking changes
 
+- **`POST /links/:id/submit` refuses a transaction that can outlive an expiring
+  link** with `400 payment_outlives_link`. The checkout now builds its payments
+  to end no later than the link does. **Upgrade:** if you build and sign the
+  transaction yourself, set `timeBounds.maxTime` to no later than the link's
+  `expiresAt`. Links without an expiry are unaffected.
 - **Every seller is now their own customer at the anchor** (`fbd262f`). With
   `OFFRAMP=testanchor|anchor`, Quay no longer logs in to the anchor with one
   platform keypair. Previously every seller shared one Stellar account at the
