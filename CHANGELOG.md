@@ -48,6 +48,8 @@ operator or integrator can observe are repeated here.
 
 ### New or changed environment variables
 
+- `OFFRAMP_INTEL_URL` (API), https only and unset by default. Required with
+  `OFFRAMP_RATE_SOURCE=intel`.
 - `REFUNDS_ENABLED` (API) and `NEXT_PUBLIC_REFUNDS_ENABLED` (web), both default
   **off** (`1` or `true` turns them on). Seller-signed refunds are being built
   over several PRs; while the flag is off every refund route answers
@@ -95,6 +97,10 @@ docs:check-env-docs` keeps it in step with the code.
 
 ### Added
 
+- `OFFRAMP_RATE_SOURCE=intel`: indicative cash-out quotes from Stellar Intel's
+  rate comparison, for the anchor being cashed out through, with a fallback to
+  the `static` or `http` settings. A market reference is labelled as one, and
+  no payout figure is shown when Intel publishes no fee.
 - `invoice.overdue` webhook (issue #562), only while `INVOICES_ENABLED` is on:
   when an issued invoice passes its due date unpaid, the seller's webhooks get
   one `invoice.overdue` event, queued like any link event and shown in the

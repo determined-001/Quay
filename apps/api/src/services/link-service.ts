@@ -1676,6 +1676,7 @@ export class LinkService {
           expiresAt: stored.expiresAt,
           fee: { amount: quoted.feeAmount, currency: stored.buyCurrency, source: quoted.feeSource },
           netTargetAmount: quoted.netTargetAmount,
+          ...(quoted.reference ? { reference: quoted.reference } : {}),
           // Legacy rows predate indicative quotes, so a missing kind is firm.
           quoteKind: quoted.quoteKind ?? "firm",
         };
@@ -1777,7 +1778,7 @@ export class LinkService {
     link.offrampFeeAmount = quote.fee.amount;
     link.offrampFeeCurrency = quote.fee.currency;
     link.offrampFeeSource = quote.fee.source;
-    link.offrampNetTargetAmount = quote.netTargetAmount;
+    link.offrampNetTargetAmount = quote.netTargetAmount ?? null;
 
     await this.deps.links.save(link);
     metrics.linkStatusTransitionsTotal.inc({ to: "offramp_pending" });

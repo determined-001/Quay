@@ -37,7 +37,7 @@ describe("createRateSource", () => {
 
   it("rejects an unknown source kind by name", async () => {
     await expect(createRateSource(cfg({ kind: "carrier-pigeon" }))).rejects.toThrow(
-      /must be one of sep38 \| static \| http \(got "carrier-pigeon"\)/,
+      /must be one of sep38 \| static \| http \| intel \(got "carrier-pigeon"\)/,
     );
   });
 

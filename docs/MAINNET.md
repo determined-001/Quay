@@ -132,6 +132,10 @@ What you need from the anchor before proceeding:
   the many anchors that publish no SEP-38, an indicative rate from
   `OFFRAMP_RATE_SOURCE` plus the fee in its `/info`. With neither, the adapter
   refuses to quote rather than invent a rate.
+  `OFFRAMP_RATE_SOURCE=intel` reads Stellar Intel's comparison from
+  `OFFRAMP_INTEL_URL` (https, no default) for `OFFRAMP_RATE_CURRENCY`. Its
+  number is often a market reference, not a quote. Set the `static` or `http`
+  variables too if a quote must still be possible while Intel is down.
 - **Its SEP-6 withdrawal types** (when it serves SEP-6). If it publishes more
   than one, set `OFFRAMP_TYPE`; otherwise the adapter refuses rather than
   guessing a rail. A SEP-24 anchor collects the rail on its own page.
@@ -327,7 +331,7 @@ and only shows up when the first seller taps "Connect to anchor". These block:
 | `anchor-toml:signing-key` | `SIGNING_KEY` is missing or not a `G...` public key |
 | `anchor-toml:network` | `NETWORK_PASSPHRASE` is missing (the runtime lets that through silently) or is not `Public Global Stellar Network ; September 2015` |
 | `anchor-toml:WEB_AUTH_ENDPOINT`, `KYC_SERVER`, `TRANSFER_SERVER`, `TRANSFER_SERVER_SEP0024` | the endpoint is missing or not `https://` (it is only a warning if its host differs from `ANCHOR_URL`). Either transfer server is enough: the toml is blocked only when it declares neither |
-| `anchor-toml:ANCHOR_QUOTE_SERVER` | a warning, not a blocker, when missing (and silent when `OFFRAMP_RATE_SOURCE` is set); blocking only if declared and not `https://` |
+| `anchor-toml:ANCHOR_QUOTE_SERVER` | a warning, not a blocker, when missing (and silent when `OFFRAMP_RATE_SOURCE` is set, whatever its value, `intel` included); blocking only if declared and not `https://` |
 | `anchor-toml:usdc` | `[[CURRENCIES]]` has no `code = "USDC"` entry with Circle's pubnet issuer |
 
 `anchor-toml:withdraw-info` is a warning only: it reads `{TRANSFER_SERVER}/info` (or `{TRANSFER_SERVER_SEP0024}/info` for a SEP-24-only anchor)
