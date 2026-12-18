@@ -1,4 +1,4 @@
-# @checkout/web
+# Quay web app (`@checkout/web`)
 
 `apps/web` is the Next.js (App Router) frontend for Quay, providing the public checkout experience, the merchant dashboard, and the embedded widget host.
 
@@ -14,13 +14,52 @@ The web application serves two main surfaces:
    - Supports optional in-browser wallet connection and transaction submission (Freighter, Lobstr, xBull via `@creit.tech/stellar-wallets-kit`) when enabled.
    - Serves the embed mode (`/pay/[id]?embed=true`) that the [`@checkout/widget`](../../packages/widget) modal loads in an iframe.
 
-2. **Merchant Dashboard (`/`):**
+2. **Merchant Dashboard (`/dashboard`):** `/` is the public landing page, not the dashboard.
    - Non-custodial SEP-10 wallet authentication (`POST /auth`) issuing session JWT cookies.
-   - Payment link creation and management.
-   - Off-ramp cash-out initiation: quote discovery (SEP-38), customer KYC registration and consent management (SEP-12), and withdrawals over SEP-6 (the seller's wallet signs the transfer) or SEP-24 (the anchor's interactive popup), chosen per anchor by the API. The seller's link detail page is `/links/[id]`.
-   - API key management and webhook endpoint delivery monitoring.
+   - A signed-in app with a sidebar (a tab bar on phones). The page you are on is kept in the URL fragment, for example `/dashboard#payments`:
+     - **Home** (`#home`): received over 7 days, 30 days or all time with a daily chart, ready to cash out, waiting for payment, a getting-started checklist and recent payments.
+     - **Payments** (`#payments`): every link, with filters. The link's own page is `/links/[id]`.
+     - **Invoices** (`#invoices`): only when `NEXT_PUBLIC_INVOICES_ENABLED` is on.
+     - **Cash out** (`#cashout`): hidden on payments-only deployments (`NEXT_PUBLIC_OFFRAMP_MODE=none`). With a real anchor it also holds identity verification and consent (SEP-12). Withdrawals run over SEP-6 (the seller's wallet signs the transfer) or SEP-24 (the anchor's interactive popup), chosen per anchor by the API.
+     - **Settings** (`#settings`).
+     - **Developers** (`#developers`): API keys, webhooks and exports. Developer tools are not on the everyday pages.
+   - **Create payment link** opens a dialog from any page.
+   - Home's date-bounded figures use each link's last-updated time, because the API exposes no paid-at time. They are a close estimate, not a ledger; all-time totals are exact. Fiat figures are always labelled indicative (and simulated in mock mode). That is a product rule, not a styling choice.
 
 ---
+
+## Routes
+
+| Path | Who it is for | Sign-in |
+| --- | --- | --- |
+| `/` | Anyone: the landing page | None |
+| `/dashboard` | Sellers | Wallet (SEP-10) |
+| `/links/[id]` | Sellers: one link's timeline | Wallet (SEP-10) |
+| `/pay/[id]` | Buyers: checkout. `?embed=true` is the widget's iframe | None |
+| `/invoice/[id]` | Buyers: an invoice | None |
+| `/r/[reference]` | Anyone: the public receipt of a paid link | None |
+| `/demo` | Anyone: demo storefront (testnet only) | None |
+| `/privacy` | Anyone: privacy notice | None |
+| `/ops/telemetry` | The operator of the deployment | `TELEMETRY_TOKEN`, entered on the page |
+
+## Where things are
+
+| Path | What it holds |
+| --- | --- |
+| `app/components/dashboard/` | The dashboard's views and its shell |
+| `lib/dashboard-metrics.ts` | The figures on the Home page |
+| `app/dashboard.css` | Dashboard styles |
+| `app/landing.css` | Landing page styles |
+| `app/globals.css` | Design tokens and shared styles |
+
+## Theming
+
+The brand guide is [`docs/BRAND.md`](../../docs/BRAND.md).
+
+- **Tokens** live at the top of [`app/globals.css`](app/globals.css). `:root` holds the dark theme, which is the default. `:root[data-theme="light"]` holds light, and the same values are repeated under `@media (prefers-color-scheme: light)` for `:root:not([data-theme="dark"])`, because CSS cannot share one declaration list between a selector and a media query. Change both light blocks together.
+- **Switcher:** [`ThemeToggle`](app/components/ThemeToggle.tsx) offers Match system, Light and Dark. Light and Dark set `data-theme` on `<html>` and store it in `localStorage` under `quay-theme`. Match system removes both, so the stylesheet follows the operating system.
+- **No flash:** an inline script in [`app/layout.tsx`](app/layout.tsx) applies a stored choice before the first paint. Its key must match `THEME_KEY` in `ThemeToggle`.
+- **New components use tokens** (`var(--surface)`, `var(--text)`, `var(--accent)` and so on) and never a hardcoded colour. A component that follows this works in all three settings with no extra code.
 
 ## Scripts & Running Locally
 
@@ -65,8 +104,8 @@ The following table lists every `process.env.*` variable read across `apps/web/a
 | `NEXT_PUBLIC_STELLAR_NETWORK` | [`apps/web/lib/wallet.ts`](lib/wallet.ts)<br>[`apps/web/app/components/WalletPayButton.tsx`](app/components/WalletPayButton.tsx)<br>[`apps/web/app/components/TransferStep.tsx`](app/components/TransferStep.tsx)<br>[`apps/web/lib/explorer.ts`](lib/explorer.ts) | **Build-time** (browser client) | `"testnet"` | Target Stellar network: `"testnet"` or `"public"`. Selects the network passphrase used by the browser to sign transactions and SEP-10 challenges, and determines default Horizon endpoints. **Must match the API's `STELLAR_NETWORK`.** |
 | `NEXT_PUBLIC_HORIZON_URL` | [`apps/web/lib/wallet.ts`](lib/wallet.ts)<br>[`apps/web/app/components/WalletPayButton.tsx`](app/components/WalletPayButton.tsx)<br>[`apps/web/app/components/TransferStep.tsx`](app/components/TransferStep.tsx) | **Build-time** (browser client) | SDF public Horizon (`https://horizon-testnet.stellar.org` or `https://horizon.stellar.org`) | Custom Horizon server URL for browser wallet operations, balance lookups, and transaction submissions. Set when using private or dedicated Horizon nodes. |
 | `NEXT_PUBLIC_ENABLE_WALLET_PAY` | [`apps/web/app/components/CheckoutClient.tsx`](app/components/CheckoutClient.tsx) | **Build-time** (browser client) | `false` | Feature flag enabling direct in-browser wallet connection and payments (Freighter, Lobstr, xBull via Stellar Wallets Kit) on the public checkout page. Set to `"true"` to enable. |
-| `NEXT_PUBLIC_OFFRAMP_MODE` | [`apps/web/app/components/Dashboard.tsx`](app/components/Dashboard.tsx)<br>[`apps/web/app/links/[id]/LinkDetailClient.tsx`](app/links/[id]/LinkDetailClient.tsx) | **Build-time** (browser client) | `"mock"` | Mirrors the API's `OFFRAMP` setting. `"mock"` displays a "(simulated)" badge on the dashboard cash-out button; `"testanchor"` or `"anchor"` enables real anchor off-ramp flows; `"none"` hides cash-out buttons and KYC panels entirely. |
-| `NEXT_PUBLIC_OFFRAMP_CURRENCY` | [`apps/web/app/components/Dashboard.tsx`](app/components/Dashboard.tsx) | **Build-time** (browser client) | `"NGN"` | Display fiat currency symbol in the merchant dashboard cash-out modal (e.g. `"NGN"`, `"USD"`, `"CAD"`). Should match the fiat currency quoted by the configured anchor. |
+| `NEXT_PUBLIC_OFFRAMP_MODE` | [`apps/web/app/components/dashboard/config.ts`](app/components/dashboard/config.ts)<br>[`apps/web/app/links/[id]/LinkDetailClient.tsx`](app/links/[id]/LinkDetailClient.tsx) | **Build-time** (browser client) | `"mock"` | Mirrors the API's `OFFRAMP` setting. `"mock"` displays a "(simulated)" badge on the dashboard cash-out button; `"testanchor"` or `"anchor"` enables real anchor off-ramp flows; `"none"` hides cash-out buttons and KYC panels entirely. |
+| `NEXT_PUBLIC_OFFRAMP_CURRENCY` | [`apps/web/app/components/dashboard/config.ts`](app/components/dashboard/config.ts) | **Build-time** (browser client) | `"NGN"` | Display fiat currency symbol in the merchant dashboard cash-out modal (e.g. `"NGN"`, `"USD"`, `"CAD"`). Should match the fiat currency quoted by the configured anchor. |
 | `NODE_ENV` | [`apps/web/lib/api.ts`](lib/api.ts) | **Runtime** (Node environment) | Managed by Next.js (`"development"`, `"production"`, `"test"`) | Determines environment mode. In production, prevents falling back to unconfigured `http://localhost:8787`. |
 
 ---
