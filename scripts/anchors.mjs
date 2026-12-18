@@ -22,7 +22,7 @@ import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 
 const PROTOCOLS = ["auto", "sep6", "sep24"];
-const RATE_SOURCES = ["sep38", "static", "http"];
+const RATE_SOURCES = ["sep38", "static", "http", "intel"];
 const HOST_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:\d{1,5})?$/i;
 const CURRENCY_RE = /^[A-Za-z0-9]{2,12}$/;
 const ALPHABET = "0123456789abcdefghijklmnopqrstuvwxyz";

@@ -434,6 +434,11 @@ export class TestAnchorOffRamp implements OffRampPort {
       );
     }
     const { targetAmount, feeAmount, netTargetAmount } = amounts;
+    // A source that publishes no fee leaves the payout unknown (3.40).
+    const payout = {
+      ...(fx.feeUnknown ? {} : { netTargetAmount }),
+      ...(fx.reference ? { reference: fx.reference } : {}),
+    };
     const rate = fx.rate;
 
     // Locally generated: there is no anchor quote id to persist, and initiate()
@@ -456,7 +461,7 @@ export class TestAnchorOffRamp implements OffRampPort {
         targetAmount,
         feeAmount,
         feeSource: "estimated",
-        netTargetAmount,
+        ...payout,
         quoteKind: "indicative",
       },
       expiresAt: fx.expiresAt,
@@ -485,7 +490,7 @@ export class TestAnchorOffRamp implements OffRampPort {
       rate,
       expiresAt: fx.expiresAt,
       fee: { amount: feeAmount, currency: input.targetCurrency, source: "estimated" },
-      netTargetAmount,
+      ...payout,
       quoteKind: "indicative",
     };
   }

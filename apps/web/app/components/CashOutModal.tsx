@@ -724,15 +724,26 @@ export default function CashOutModal({
               />
               <Row
                 label={`You receive (${firmQuote.targetCurrency})`}
-                value={`${firmQuote.netTargetAmount} ${firmQuote.targetCurrency}`}
-                mono
-                accent
+                value={
+                  firmQuote.netTargetAmount
+                    ? `${firmQuote.netTargetAmount} ${firmQuote.targetCurrency}`
+                    : "Set by the anchor"
+                }
+                mono={Boolean(firmQuote.netTargetAmount)}
+                accent={Boolean(firmQuote.netTargetAmount)}
               />
               <Row
                 label="Exchange rate"
                 value={`1 ${assetCode} = ${firmQuote.rate} ${firmQuote.targetCurrency}`}
                 mono
               />
+              {/* Issue 3.40: say what the number is when it is not an anchor's price. */}
+              {firmQuote.reference && (
+                <div style={{ marginTop: 10, fontSize: 12, color: "var(--muted)" }} role="note">
+                  Market reference, not what you will receive.
+                  {firmQuote.reference.referenceDetail && ` ${firmQuote.reference.referenceDetail}`}
+                </div>
+              )}
               {/* Issue 3.22: the seller commits on THIS step, so the estimate
                   disclaimer has to be here, not only on the receipt. */}
               {firmQuote.quoteKind === "indicative" && (

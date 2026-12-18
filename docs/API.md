@@ -1696,6 +1696,10 @@ GET /links/lnk_y70hu7frwy/cash-out/quote?targetCurrency=NGN
   `indicative` when Quay computed it from a configured rate and the fees the
   anchor publishes. Show an `indicative` figure as an estimate. See
   [`POST /links/:id/cash-out`](#post-linksidcash-out).
+- With `OFFRAMP_RATE_SOURCE=intel`, `reference` (`source`, `referenceSource`,
+  `referenceDetail`) is present when the rate is a market reference and not a
+  price an anchor offered. When the provider publishes no fee,
+  `netTargetAmount` is **absent**: show no payout figure.
 - Pass `quoteId` to `POST /links/:id/cash-out` to initiate against exactly this
   quote.
 

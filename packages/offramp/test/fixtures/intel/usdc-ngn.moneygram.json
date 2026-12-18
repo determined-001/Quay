@@ -1,0 +1,21 @@
+{
+  "corridorId": "usdc-ngn",
+  "rates": [
+    {
+      "anchorId": "moneygram",
+      "anchorName": "MoneyGram",
+      "exchangeRate": 1500.25,
+      "fee": null,
+      "feeType": "unknown",
+      "totalReceived": 150025,
+      "source": "sep24-fee",
+      "referenceSource": "fx",
+      "referenceDetail": "USDC treated as 1 USD × open.er-api USD→NGN",
+      "updatedAt": "2026-11-02T00:00:00.000Z",
+      "reputationScore": 0
+    }
+  ],
+  "pending": [],
+  "bestRateId": "moneygram",
+  "errors": []
+}
