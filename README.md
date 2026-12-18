@@ -1,9 +1,9 @@
-# Stellar Checkout
+# Quay
 
 [![CI](https://github.com/determined-001/Quay/actions/workflows/ci.yml/badge.svg)](https://github.com/determined-001/Quay/actions/workflows/ci.yml)
 [![Anchor Probe](https://github.com/determined-001/Quay/actions/workflows/anchor-probe.yml/badge.svg)](https://github.com/determined-001/Quay/actions/workflows/anchor-probe.yml)
 
-Stellar Checkout is the open-source, non-custodial merchant checkout for the Stellar anchor network — the inbound counterpart to the Stellar Disbursement Platform.
+Quay is the open-source, non-custodial merchant checkout for the Stellar anchor network — the inbound counterpart to the Stellar Disbursement Platform.
 
 **Live on Stellar mainnet** since 2026-09-06, payments-only. The first real
 payment settled in ledger 64303816
@@ -13,7 +13,7 @@ carried in the transaction memo. Nothing was custodied in between, which is
 checkable from that link without asking this service anything.
 
 Cash-out to local currency is **not** enabled on mainnet (`OFFRAMP=none`) —
-sellers move their own funds. The public [dashboard](https://quay-web.vercel.app)
+sellers move their own funds. The public [dashboard](https://quay-web.vercel.app/dashboard)
 is the mainnet deployment: signing in and creating links works there, and payments
 are real. To try the full cash-out flow with no real money (SEP-10 → SEP-38 → SEP-6
 against `testanchor.stellar.org`), [run Quay locally](#run-it-locally) on testnet
@@ -81,7 +81,7 @@ silently pointing at someone else's deployment.
 ### 2. Create a Link via API
 
 Both write endpoints require authentication. Mint an API key from the dashboard
-(**API keys → Create**, after signing in with your Stellar wallet) and send it
+(**Developers → API keys**, after signing in with your Stellar wallet at `/dashboard`) and send it
 as a bearer token — the plaintext key is shown once, at creation.
 
 Keys are scoped. The default set (`links:read`, `links:write`,
@@ -243,6 +243,21 @@ paid / overpaid / underpaid / wrong-asset / no-memo / unknown-reference.
 
 ---
 
+## Screenshots
+
+Taken from a local testnet run with the mock off-ramp.
+
+| | Dark | Light |
+|---|---|---|
+| Dashboard (`/dashboard`) | ![Seller dashboard, dark theme](docs/screenshots/dashboard-dark.png) | ![Seller dashboard, light theme](docs/screenshots/dashboard-light.png) |
+| Checkout (`/pay/:id`) | ![Checkout page, dark theme](docs/screenshots/checkout-dark.png) | ![Checkout page, light theme](docs/screenshots/checkout-light.png) |
+
+## Brand
+
+The name, mark, colours and voice are in the [brand guide](docs/BRAND.md).
+
+[![Quay brand board](docs/brand/brand-board.png)](docs/BRAND.md)
+
 ## Run it locally
 
 Requirements: Node 22 (what CI and the API's Docker image run) and pnpm 9.
@@ -258,7 +273,7 @@ Two processes (two terminals):
 # 1) API + ledger watcher  →  http://localhost:8787
 pnpm --filter @checkout/api dev
 
-# 2) Web dashboard + checkout  →  http://localhost:3000
+# 2) Web app  →  http://localhost:3000 (landing page), /dashboard (seller dashboard)
 pnpm --filter @checkout/web dev
 ```
 
@@ -272,9 +287,10 @@ seller signs in with their own wallet over SEP-10 and every link they create is 
 to that address. Setting it only gives `/health` one wallet whose USDC trustline it can
 report.
 
-Then: open the dashboard, create a link, open its checkout page, and pay the displayed amount
-of USDC **with the shown memo** from any Stellar testnet wallet. Within a poll interval the
-dashboard flips the link to **paid**; hit the **Cash out** button to exercise the off-ramp seam
+Then: open http://localhost:3000/dashboard (`/` is the landing page), sign in with your wallet,
+choose **Create payment link**, open its checkout page, and pay the displayed amount of USDC
+**with the shown memo** from any Stellar testnet wallet. Within a poll interval the dashboard flips
+the link to **paid**; hit the **Cash out** button to exercise the off-ramp seam
 (labelled with `NEXT_PUBLIC_OFFRAMP_CURRENCY` — NGN with the default `OFFRAMP=mock`; set it to
 USD when `OFFRAMP=testanchor`, since the testnet anchor only quotes USDC against USD/CAD).
 

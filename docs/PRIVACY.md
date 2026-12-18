@@ -2,7 +2,7 @@
 
 **This document is a template. It is not legal advice. Deployers must review and adapt it with qualified counsel before use.**
 
-This privacy notice describes the personal data Stellar Checkout (Quay) processes, why it processes it, with whom it shares it, how long it retains it, and the rights available to data subjects under the Nigeria Data Protection Act 2023 (NDPA).
+This privacy notice describes the personal data Quay processes, why it processes it, with whom it shares it, how long it retains it, and the rights available to data subjects under the Nigeria Data Protection Act 2023 (NDPA).
 
 ---
 

@@ -182,6 +182,9 @@ docs:check-env-docs` keeps it in step with the code.
 
 ### Changed
 
+- The docs now call the product **Quay** and describe the current web app: the
+  dashboard is at `/dashboard` (`/` is the landing page), with a route list, a
+  theming guide, the brand guide and new screenshots.
 - `PATH_PAYMENTS_MAX_PRICE_IMPACT_BPS` is now enforced: `GET /links/:id/pay-options`
   leaves out paths on a market too thin for the amount, and answers
   `"reason": "no_path"` when none survives (issue 2.18).
