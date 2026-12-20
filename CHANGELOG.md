@@ -95,6 +95,11 @@ docs:check-env-docs` keeps it in step with the code.
 
 ### Added
 
+- A shared Countdown component for accept and release deadlines (issue #712):
+  it shows the label, time left (days/hours, or `m:ss` below an hour) and the
+  absolute deadline with its time zone, and its polite screen-reader
+  announcement is only on while urgent. The pure formatting helpers accept a
+  deadline in ledger seconds and match the contract's exact-second boundaries.
 - `invoice.overdue` webhook (issue #562), only while `INVOICES_ENABLED` is on:
   when an issued invoice passes its due date unpaid, the seller's webhooks get
   one `invoice.overdue` event, queued like any link event and shown in the
