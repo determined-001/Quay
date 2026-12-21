@@ -14,7 +14,7 @@ test("landing page, dashboard gate, and theme persistence", async ({ page }) => 
   await expect(page.getByText("Connect your wallet")).toBeVisible();
 
   await page.goto("/");
-  await page.getByRole("button", { name: "Light theme" }).click();
+  await page.getByRole("button", { name: "Light", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
