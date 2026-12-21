@@ -244,6 +244,16 @@ Start from the templates rather than editing the testnet ones:
 stays available as a staging environment, and a bad mainnet config cannot take
 the testnet deploy down with it.
 
+### Soroban RPC
+
+Needed only for protected payments. The choice and its cost are in
+[decision 0002](decisions/0002-mainnet-soroban-rpc.md): OnFinality with a free
+API key, with `https://rpc.lightsail.network/` as the fallback.
+
+The key goes in the URL (`?apikey=...`), which makes `SOROBAN_RPC_URL` a
+secret: set it with `sync: false` in `render.mainnet.yaml` and never commit it.
+The variable is not read yet; it arrives with the protected-payment work.
+
 ### Database
 
 `DATABASE_URL=file:./local.db` is lost on every redeploy, taking the payment
