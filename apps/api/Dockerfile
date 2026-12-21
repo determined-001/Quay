@@ -60,7 +60,8 @@ FROM ${BASE_IMAGE} AS runtime
 # build reproducible; the upgrade keeps the Trivy gate honest. Named packages
 # only — a blanket `apk upgrade` costs ~2 MB and blows the image-size budget.
 # musl/zlib added 2026-11-24 for CVE-2026-107891 (musl) and CVE-2026-85091 (zlib).
-RUN apk upgrade --no-cache libcrypto3 libssl3 musl musl-utils zlib && apk add --no-cache tini && corepack enable
+# busybox added 2026-12-21 for CVE-2026-124747, CVE-2026-140044 and CVE-2026-38754.
+RUN apk upgrade --no-cache libcrypto3 libssl3 musl musl-utils zlib busybox busybox-binsh ssl_client && apk add --no-cache tini && corepack enable
 WORKDIR /app
 
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./

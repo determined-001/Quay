@@ -101,7 +101,8 @@ export function rateLimit(opts: RateLimitOptions) {
       return next();
     }
 
-    const key = await keyFor(ctx, trustProxyHops);
+    // Limiters share one store, so the name keeps their counters apart.
+    const bucket = `${name}:${await keyFor(ctx, trustProxyHops)}`;
     let entry: { count: number; resetAt: number };
     let degraded = false;
 
@@ -114,7 +115,7 @@ export function rateLimit(opts: RateLimitOptions) {
 
     try {
       entry = await Promise.race([
-        store.increment(key, opts.windowMs),
+        store.increment(bucket, opts.windowMs),
         timeoutPromise,
       ]);
     } catch (err) {
@@ -126,7 +127,7 @@ export function rateLimit(opts: RateLimitOptions) {
         // Ignore metrics failure in tests
       }
       logStoreError(name, reason);
-      entry = await fallbackStore.increment(key, opts.windowMs);
+      entry = await fallbackStore.increment(bucket, opts.windowMs);
     } finally {
       if (timer) clearTimeout(timer);
     }
