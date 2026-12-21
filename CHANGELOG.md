@@ -228,6 +228,7 @@ docs:check-env-docs` keeps it in step with the code.
 
 ### Fixed
 
+- Rate limits: each limiter now counts on its own. They shared one counter per client, so ordinary traffic could use up the receipt and sign-in limits and answer `429 rate_limited` too early.
 - Uptime checks no longer report a missing API key as downtime. Mainnet gets a
   read-only authenticated probe (`mainnet-synthetic`: `GET /links?limit=1` with
   a `links:read` key), and a probe whose key is not configured reports
