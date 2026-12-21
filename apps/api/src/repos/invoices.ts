@@ -3,6 +3,9 @@ import type { Invoice, InvoiceLineItem, InvoiceState } from "@checkout/core";
 import type { DB } from "../db/client";
 import { invoices, links } from "../db/schema";
 
+/** Sentinel written into `invoices.client_name` when client personal data is erased (issue #616). */
+export const REDACTED_CLIENT_NAME = "[erased]";
+
 /**
  * An invoice as it is stored (issue 4.67). The client's email and address are
  * personal data about someone who is not a Quay user, so they stay encrypted
@@ -51,6 +54,11 @@ export interface InvoiceRepository {
   transition(id: string, from: InvoiceState, patch: StoredInvoicePatch, now?: number): Promise<boolean>;
   /** Deletes the invoice only while it is a draft. Returns false when it is not, or is unknown. */
   deleteDraft(id: string): Promise<boolean>;
+  /**
+   * Anonymizes the client personal data on one invoice while preserving all
+   * accounting fields (issue #616). Scoped to `sellerId`.
+   */
+  redactClientData(id: string, sellerId: string, now?: number): Promise<boolean>;
   /** A seller's invoices, newest first. */
   listBySeller(sellerId: string, opts: { limit: number; before?: InvoicePageCursor }): Promise<StoredInvoice[]>;
   /**
@@ -135,6 +143,19 @@ export class DrizzleInvoiceRepository implements InvoiceRepository {
 
   async deleteDraft(id: string): Promise<boolean> {
     const result = await this.db.delete(invoices).where(and(eq(invoices.id, id), eq(invoices.state, "draft")));
+    return result.rowsAffected === 1;
+  }
+
+  async redactClientData(id: string, sellerId: string, now = Date.now()): Promise<boolean> {
+    const result = await this.db
+      .update(invoices)
+      .set({
+        clientName: REDACTED_CLIENT_NAME,
+        clientEmailEncrypted: null,
+        clientAddressEncrypted: null,
+        updatedAt: now,
+      })
+      .where(and(eq(invoices.id, id), eq(invoices.sellerId, sellerId)));
     return result.rowsAffected === 1;
   }
 

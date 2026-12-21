@@ -43,6 +43,9 @@ export class StellarRail implements RailPort {
     this.server = new Horizon.Server(cfg.horizonUrl);
   }
 
+  // The URI built here is a SEP-7 `pay` request, which has no field for time
+  // bounds: the wallet chooses them. A payment made that way can land after the
+  // link expires; only transactions we build (checkout, `/submit`) are bounded.
   buildRequest(input: {
     destination: string;
     amount: string;

@@ -1,6 +1,6 @@
-# Contributing to Stellar Checkout
+# Contributing to Quay
 
-Thanks for your interest in contributing! Stellar Checkout is an open-source, non-custodial merchant checkout for the Stellar anchor network — the inbound counterpart to the Stellar Disbursement Platform. Please read this guide before opening a pull request.
+Thanks for your interest in contributing! Quay is an open-source, non-custodial merchant checkout for the Stellar anchor network — the inbound counterpart to the Stellar Disbursement Platform. Please read this guide before opening a pull request.
 
 ---
 
@@ -111,7 +111,7 @@ git config core.hooksPath .githooks
 # API + ledger watcher  →  http://localhost:8787
 pnpm --filter @checkout/api dev
 
-# Web dashboard + checkout  →  http://localhost:3000
+# Web app  →  http://localhost:3000 (landing page), /dashboard (seller dashboard)
 pnpm --filter @checkout/web dev
 ```
 
@@ -200,14 +200,14 @@ the test link in that range.
 ### 3. Walkthrough
 
 1. `pnpm install`, `pnpm --filter @checkout/api dev` and `pnpm --filter @checkout/web dev`.
-2. Open http://localhost:3000, choose **Connect wallet** and sign in with the
-   **seller** account (the signature proves you own the address; it is never
-   submitted).
-3. Create a link for **5 USDC**.
+2. Open http://localhost:3000/dashboard (`/` is the landing page), choose
+   **Connect wallet** and sign in with the **seller** account (the signature
+   proves you own the address; it is never submitted).
+3. Choose **Create payment link** and make one for **5 USDC**.
 4. Open the checkout page of that link and pay it from the **buyer** account with
    the memo shown (or use the wallet button if you set `NEXT_PUBLIC_ENABLE_WALLET_PAY=true`).
    The watcher confirms it and the link becomes `paid`.
-5. In the dashboard's identity panel choose **Connect to** the anchor and approve
+5. On the dashboard's **Cash out** page choose **Connect to** the anchor and approve
    the signature in Freighter. This is a SEP-10 login for the seller account.
 6. **Start verification** (SEP-12), fill the fields the anchor asks for, and wait
    for `ACCEPTED`. The cash-out button only appears after that.

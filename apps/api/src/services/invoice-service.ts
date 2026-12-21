@@ -201,6 +201,18 @@ export class InvoiceService {
   }
 
   /**
+   * Anonymizes client personal data on an invoice (issue #616) while keeping
+   * all accounting and ledger fields intact (number, link, amounts, line items,
+   * timestamps, state). Works on draft, open, and void invoices; repeating it
+   * is safe and idempotent.
+   */
+  async eraseClientData(sellerId: string, id: string): Promise<InvoiceView> {
+    const invoice = await this.owned(sellerId, id);
+    await this.deps.invoices.redactClientData(id, sellerId, this.now());
+    return this.view((await this.deps.invoices.findById(id)) ?? invoice);
+  }
+
+  /**
    * Issues a draft: it gets a payment link and a number, and becomes `open`.
    *
    * In this order, because the link's title carries the number and a link

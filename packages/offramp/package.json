@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@checkout/core": "workspace:*",
-    "@stellar/stellar-sdk": "16.2.0"
+    "@stellar/stellar-sdk": "16.2.0",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "vitest": "4.1.10",

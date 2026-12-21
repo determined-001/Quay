@@ -11,6 +11,7 @@
 //                        anchor that gives you a number on a channel.
 //   HttpJsonRateSource — the anchor publishes a rate somewhere that is not
 //                        SEP-38 (a JSON endpoint on its own domain).
+//   IntelRateSource    — Stellar Intel's comparison (./intel.ts).
 //
 // Two rules every one of them obeys:
 //
@@ -25,17 +26,10 @@
 import { NOOP_LOGGER, targetPerSourceRate, type FxRate, type Logger, type RateSourcePort } from "@checkout/core";
 import { truncateAnchorBody } from "../anchor-error";
 import { getSep38Prices } from "../sep38";
+import { readBoundedText, RateUnavailableError } from "./shared";
 
-/** Thrown when a rate source cannot produce a usable, unexpired rate. */
-export class RateUnavailableError extends Error {
-  constructor(
-    readonly source: string,
-    message: string,
-  ) {
-    super(message);
-    this.name = "RateUnavailableError";
-  }
-}
+export { RateUnavailableError } from "./shared";
+export * from "./intel";
 
 /** Reject a rate that is not a positive finite number, whatever produced it. */
 function assertUsableRate(rate: string, source: string): string {
@@ -240,30 +234,6 @@ export interface HttpJsonRateSourceOptions {
 
 const DEFAULT_HTTP_TIMEOUT_MS = 5_000;
 const DEFAULT_HTTP_MAX_BODY_BYTES = 64 * 1024;
-
-/** Reads a response body, refusing to buffer more than `maxBytes`. */
-async function readBoundedText(res: Response, maxBytes: number): Promise<string | null> {
-  const declared = Number(res.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > maxBytes) {
-    await res.body?.cancel().catch(() => {});
-    return null;
-  }
-  if (!res.body) return "";
-  const reader = res.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    chunks.push(value);
-  }
-  return new TextDecoder().decode(Buffer.concat(chunks));
-}
 
 /**
  * An anchor that publishes its rate somewhere other than SEP-38 — its own JSON

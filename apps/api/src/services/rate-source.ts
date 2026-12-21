@@ -1,5 +1,5 @@
-import type { RateSourcePort } from "@checkout/core";
-import { HttpJsonRateSource, Sep38RateSource, StaticRateSource } from "@checkout/offramp";
+import type { Logger, RateSourcePort } from "@checkout/core";
+import { HttpJsonRateSource, IntelRateSource, Sep38RateSource, StaticRateSource } from "@checkout/offramp";
 
 /**
  * Build the FX rate source for anchors that do not implement SEP-38
@@ -13,7 +13,7 @@ import { HttpJsonRateSource, Sep38RateSource, StaticRateSource } from "@checkout
  * invent is a payout we got wrong.
  */
 export interface RateSourceConfig {
-  /** `sep38 | static | http`, or undefined for "no rate source configured". */
+  /** `sep38 | static | http | intel`, or undefined for "no rate source configured". */
   kind: string | undefined;
   /** The anchor this deployment cashes out through; null when there is none. */
   anchorDomain: string | null;
@@ -29,6 +29,9 @@ export interface RateSourceConfig {
   /** `http` parameters. */
   url?: string;
   jsonPath?: string;
+  /** `intel`: base URL of the Intel deployment. There is deliberately no default. */
+  intelUrl?: string;
+  logger?: Logger;
   /**
    * Resolves the anchor's declared SEP-38 base URL, or null when it declares
    * none. Used by `sep38`.
@@ -104,5 +107,24 @@ export async function createRateSource(cfg: RateSourceConfig): Promise<RateSourc
     return source;
   }
 
-  throw new Error(`OFFRAMP_RATE_SOURCE must be one of sep38 | static | http (got "${cfg.kind}")`);
+  if (cfg.kind === "intel") {
+    if (!cfg.intelUrl) throw new Error("OFFRAMP_RATE_SOURCE=intel requires OFFRAMP_INTEL_URL (https only)");
+    if (!cfg.currency) {
+      throw new Error("OFFRAMP_RATE_SOURCE=intel requires OFFRAMP_RATE_CURRENCY (the target ISO code)");
+    }
+    // Intel is never a hard dependency: whatever other rate the operator
+    // configured stands in for it. A half-configured one still fails the boot.
+    const other = cfg.rate ? "static" : cfg.url ? "http" : null;
+    const source = new IntelRateSource({
+      url: cfg.intelUrl,
+      targetCurrency: cfg.currency,
+      fallback: other ? await createRateSource({ ...cfg, kind: other }) : null,
+      ...(cfg.guard ? { guard: cfg.guard } : {}),
+      ...(cfg.logger ? { logger: cfg.logger } : {}),
+    });
+    await source.assertConfigured();
+    return source;
+  }
+
+  throw new Error(`OFFRAMP_RATE_SOURCE must be one of sep38 | static | http | intel (got "${cfg.kind}")`);
 }

@@ -579,6 +579,17 @@ describe("buildPaymentXdr: paying with another asset", () => {
     vi.useRealTimers();
   });
 
+  it("ends the transaction no later than the link does, and builds nothing after that", async () => {
+    const usdc = option({ sourceAsset: { code: "USDC", issuer: ISSUER } });
+    sdk.loadAccount.mockResolvedValue(fundedAccount);
+    await build(usdc, link({ expiresAt: NOW + 60_000 }));
+    expect(built().options.timebounds).toEqual({ minTime: 0, maxTime: NOW / 1000 + 60 });
+
+    sdk.built.length = 0;
+    await expect(build(usdc, link({ expiresAt: NOW }))).rejects.toMatchObject({ code: "unavailable" });
+    expect(sdk.built).toEqual([]);
+  });
+
   it("delivers only what an underpaid link still owes", async () => {
     await build(option({ sendMax: "14" }), link({ status: "underpaid", paidAmount: "4.25" }));
     expect(built().operations[0]).toMatchObject({ kind: "path", destAmount: "5.75", sendMax: "14" });
@@ -680,8 +691,7 @@ describe("buildPaymentXdr: paying with another asset", () => {
     await build(option({ sourceAsset: { code: "USDC", issuer: ISSUER }, sourceAmount: "10", sendMax: "10", expiresAt: NOW + 1 }));
     const tx = built();
     expect(tx.operations).toEqual([{ kind: "payment", destination: "GSELLER", asset: { code: "USDC", issuer: ISSUER }, amount: "10" }]);
-    expect(tx.options.timebounds).toBeUndefined();
-    expect(tx.timeout).toBe(300);
+    expect(tx.options.timebounds).toEqual({ minTime: 0, maxTime: NOW / 1000 + 300 });
     // Nothing is quoted for a plain payment, so its expiry does not matter.
     expect(apiMock.getPayOptions).not.toHaveBeenCalled();
   });

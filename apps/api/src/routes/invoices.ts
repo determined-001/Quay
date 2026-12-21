@@ -176,6 +176,21 @@ export function invoiceRoutes(
     }
   });
 
+  // Erase client personal data on one invoice while preserving accounting records (issue #616).
+  app.delete("/:id/client-data", limits.strict, auth, write, async (ctx) => {
+    try {
+      const invoice = await service.eraseClientData(ctx.get("seller").id, ctx.req.param("id"));
+      await c.piiAudit?.record({
+        ...auditActor(ctx),
+        action: "invoice.client.erase",
+        fields: ["client_name", "client_email", "client_address"],
+      });
+      return ctx.json({ invoice });
+    } catch (err) {
+      return fail(ctx, err);
+    }
+  });
+
   app.post("/:id/issue", limits.strict, auth, write, async (ctx) => {
     try {
       const invoice = await service.issue(ctx.get("seller").id, ctx.req.param("id"));

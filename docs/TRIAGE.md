@@ -1,6 +1,6 @@
 # Issue & PR Triage Process
 
-This document defines the issue triage process, labeling rules, response SLAs, and stale issue handling policy for maintainers of Stellar Checkout.
+This document defines the issue triage process, labeling rules, response SLAs, and stale issue handling policy for maintainers of Quay.
 
 ---
 
