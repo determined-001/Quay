@@ -477,3 +477,35 @@ describe("no-SEP-38 quote money handling (review fixes for 3.22)", () => {
     });
   });
 });
+
+describe("a market reference with no published fee (issue 3.40)", () => {
+  const reference = { source: "sep24-fee", referenceSource: "fx", referenceDetail: "USD to NGN" };
+
+  it("shows no payout figure, carries the reference and persists both", async () => {
+    const rateSource: RateSourcePort = {
+      rate: async () => ({
+        rate: "1600",
+        source: "intel",
+        asOf: Date.now(),
+        expiresAt: Date.now() + 60_000,
+        reference,
+        feeUnknown: true,
+      }),
+    };
+    const { offramp, state } = makeWiring({ rateSource });
+    const quote = await offramp.quote({
+      linkId: "lnk_1",
+      sourceAsset: { code: "USDC", issuer: USDC_TESTNET_ISSUER },
+      sourceAmount: "10",
+      targetCurrency: "NGN",
+      customer: CUSTOMER,
+    });
+
+    expect(quote.quoteKind).toBe("indicative");
+    expect(quote).not.toHaveProperty("netTargetAmount");
+    expect(quote.reference).toEqual(reference);
+    const stored = await state.getQuote(quote.quoteId);
+    expect(stored?.quotedAmounts).not.toHaveProperty("netTargetAmount");
+    expect(stored?.quotedAmounts?.reference).toEqual(reference);
+  });
+});

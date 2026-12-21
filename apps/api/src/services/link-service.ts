@@ -1071,6 +1071,16 @@ export class LinkService {
       }
     }
 
+    // A transaction for an expiring link must not be able to reach the ledger
+    // long after it: one with no `maxTime`, or a distant one, can be held back
+    // and submitted when the order it pays for is gone.
+    if (link.expiresAt !== null) {
+      const maxTime = Number(tx.timeBounds?.maxTime ?? 0);
+      if (maxTime === 0 || maxTime * 1000 > link.expiresAt + PATH_EXPIRY_GRACE_MS) {
+        throw new HttpError(400, "payment_outlives_link");
+      }
+    }
+
     if (pathPayment) await this.assertPathPaymentIsBounded(tx, pathPayment, link, paths!, log);
 
     const server = new Horizon.Server(this.deps.stellar.horizonUrl);
@@ -1676,6 +1686,7 @@ export class LinkService {
           expiresAt: stored.expiresAt,
           fee: { amount: quoted.feeAmount, currency: stored.buyCurrency, source: quoted.feeSource },
           netTargetAmount: quoted.netTargetAmount,
+          ...(quoted.reference ? { reference: quoted.reference } : {}),
           // Legacy rows predate indicative quotes, so a missing kind is firm.
           quoteKind: quoted.quoteKind ?? "firm",
         };
@@ -1777,7 +1788,7 @@ export class LinkService {
     link.offrampFeeAmount = quote.fee.amount;
     link.offrampFeeCurrency = quote.fee.currency;
     link.offrampFeeSource = quote.fee.source;
-    link.offrampNetTargetAmount = quote.netTargetAmount;
+    link.offrampNetTargetAmount = quote.netTargetAmount ?? null;
 
     await this.deps.links.save(link);
     metrics.linkStatusTransitionsTotal.inc({ to: "offramp_pending" });

@@ -18,6 +18,11 @@ operator or integrator can observe are repeated here.
 
 ### Breaking changes
 
+- **`POST /links/:id/submit` refuses a transaction that can outlive an expiring
+  link** with `400 payment_outlives_link`. The checkout now builds its payments
+  to end no later than the link does. **Upgrade:** if you build and sign the
+  transaction yourself, set `timeBounds.maxTime` to no later than the link's
+  `expiresAt`. Links without an expiry are unaffected.
 - **Every seller is now their own customer at the anchor** (`fbd262f`). With
   `OFFRAMP=testanchor|anchor`, Quay no longer logs in to the anchor with one
   platform keypair. Previously every seller shared one Stellar account at the
@@ -48,6 +53,8 @@ operator or integrator can observe are repeated here.
 
 ### New or changed environment variables
 
+- `OFFRAMP_INTEL_URL` (API), https only and unset by default. Required with
+  `OFFRAMP_RATE_SOURCE=intel`.
 - `REFUNDS_ENABLED` (API) and `NEXT_PUBLIC_REFUNDS_ENABLED` (web), both default
   **off** (`1` or `true` turns them on). Seller-signed refunds are being built
   over several PRs; while the flag is off every refund route answers
@@ -100,6 +107,10 @@ docs:check-env-docs` keeps it in step with the code.
   absolute deadline with its time zone, and its polite screen-reader
   announcement is only on while urgent. The pure formatting helpers accept a
   deadline in ledger seconds and match the contract's exact-second boundaries.
+- `OFFRAMP_RATE_SOURCE=intel`: indicative cash-out quotes from Stellar Intel's
+  rate comparison, for the anchor being cashed out through, with a fallback to
+  the `static` or `http` settings. A market reference is labelled as one, and
+  no payout figure is shown when Intel publishes no fee.
 - `invoice.overdue` webhook (issue #562), only while `INVOICES_ENABLED` is on:
   when an issued invoice passes its due date unpaid, the seller's webhooks get
   one `invoice.overdue` event, queued like any link event and shown in the
@@ -187,6 +198,9 @@ docs:check-env-docs` keeps it in step with the code.
 
 ### Changed
 
+- The docs now call the product **Quay** and describe the current web app: the
+  dashboard is at `/dashboard` (`/` is the landing page), with a route list, a
+  theming guide, the brand guide and new screenshots.
 - `PATH_PAYMENTS_MAX_PRICE_IMPACT_BPS` is now enforced: `GET /links/:id/pay-options`
   leaves out paths on a market too thin for the amount, and answers
   `"reason": "no_path"` when none survives (issue 2.18).

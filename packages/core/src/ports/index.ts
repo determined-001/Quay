@@ -142,12 +142,23 @@ export interface OffRampQuote {
   rate: string;
   expiresAt: number; // epoch ms — after this the quote is void
   fee: { amount: string; currency: string; source: "anchor" | "estimated" };
-  netTargetAmount: string; // what the seller actually receives
+  /** What the seller actually receives. Absent when the rate source publishes no
+   *  fee, because a payout figure would then be a guess (3.40). */
+  netTargetAmount?: string;
+  /** Set when the rate is a market reference and not what an anchor would pay. */
+  reference?: RateReference;
   /**
    * Required, not optional: every adapter must state which kind of number it is
    * handing a seller, and the dashboard renders the disclaimer from it (3.22).
    */
   quoteKind: OffRampQuoteKind;
+}
+
+/** Where a market-reference rate came from, in the provider's own words. */
+export interface RateReference {
+  source: string;
+  referenceSource: string;
+  referenceDetail: string;
 }
 
 /**
@@ -166,6 +177,10 @@ export interface FxRate {
   /** Epoch ms. A rate source must be willing to say when it stops being true —
    *  an open-ended rate is a guess wearing a timestamp. */
   expiresAt: number;
+  /** Present when this is a market reference rather than an anchor's price. */
+  reference?: RateReference;
+  /** The provider published no fee, so no net payout may be shown. */
+  feeUnknown?: boolean;
 }
 
 /**
@@ -455,7 +470,8 @@ export interface StoredOffRampQuote {
     targetAmount: string;
     feeAmount: string;
     feeSource: "anchor" | "estimated";
-    netTargetAmount: string;
+    netTargetAmount?: string;
+    reference?: RateReference;
     /** firm vs indicative, replayed on confirm-by-id so an indicative quote
      *  is never upgraded to "firm" on the way back to the seller. Rows saved
      *  before this field existed were all firm (no indicative path then). */

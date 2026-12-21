@@ -315,6 +315,8 @@ export async function createContainer(): Promise<Container> {
           ...(env.offrampRateSourceAsset ? { sourceAsset: env.offrampRateSourceAsset } : {}),
           ...(env.offrampRateUrl ? { url: env.offrampRateUrl } : {}),
           ...(env.offrampRateJsonPath ? { jsonPath: env.offrampRateJsonPath } : {}),
+          ...(env.offrampIntelUrl ? { intelUrl: env.offrampIntelUrl } : {}),
+          logger,
           // Same SSRF guard as seller-supplied webhook URLs: operator config is still
           // an outbound request to a hostname.
           guard: guardWebhookUrl,

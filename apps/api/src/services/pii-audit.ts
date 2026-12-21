@@ -32,10 +32,11 @@ export type PiiAuditAction =
   | "profile.export"
   | "profile.erase"
   | "anchor_session.decrypt"
-  // An invoice's client fields were written or read back by the seller (issue 4.67).
+  // An invoice's client fields were written, read back, or erased by the seller (issues 4.67, #616).
   // The client is not a Quay user, so every access is on the log.
   | "invoice.client.write"
-  | "invoice.client.read";
+  | "invoice.client.read"
+  | "invoice.client.erase";
 
 export interface PiiAuditEntry {
   sellerId: string;

@@ -7,8 +7,6 @@ import { Asset, Horizon, Keypair, Networks, Operation, TransactionBuilder } from
 import { matchPayment, type AssetRef, type NormalizedPayment, type PaymentLink } from "@checkout/core";
 import { HorizonWatcher } from "@checkout/stellar";
 import type { Container } from "../../src/services/container";
-import { linkRoutes } from "../../src/routes/links";
-import { publicRoutes } from "../../src/routes/public";
 import {
   buildPathPayment,
   calculateSendMax,
@@ -259,6 +257,12 @@ describe.skipIf(!LIVE_PATH)("Path payment live testnet (live)", () => {
         PATH_PAYMENTS_ENABLED: "true",
         PATH_PAYMENTS_SOURCE_ASSETS: "native",
       });
+
+      // Imported here, after bootContainer's vi.resetModules(). A route module
+      // loaded before the reset holds its own copy of `HttpError`, so its
+      // `instanceof` misses every refusal the service throws and answers 500.
+      const { linkRoutes } = await import("../../src/routes/links");
+      const { publicRoutes } = await import("../../src/routes/public");
 
       app = new Hono();
       // The real routes, mounted the way src/index.ts mounts them. The strict

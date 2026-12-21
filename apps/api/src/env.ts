@@ -315,6 +315,8 @@ export const env = {
   offrampRateExpiresAt: process.env.OFFRAMP_RATE_EXPIRES_AT || undefined,
   // `http` parameters. https only, SSRF-guarded at boot.
   offrampRateUrl: process.env.OFFRAMP_RATE_URL || undefined,
+  // `intel` only. No default, so no deployment calls a third party by accident.
+  offrampIntelUrl: process.env.OFFRAMP_INTEL_URL || undefined,
   offrampRateJsonPath: process.env.OFFRAMP_RATE_JSON_PATH || undefined,
   // Which anchor/currency the configured rate is for. A static rate or an HTTP
   // feed pointed at the wrong corridor is a silent mispricing, so every source

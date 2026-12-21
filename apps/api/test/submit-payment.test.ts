@@ -217,6 +217,58 @@ describe("submitPayment — envelope validation", () => {
   });
 });
 
+describe("submitPayment — link expiry", () => {
+  const EXPIRES_AT = Date.now() + 600_000;
+  /** The latest `maxTime` accepted: the expiry plus the 30 seconds of grace. */
+  const LATEST = Math.floor((EXPIRES_AT + 30_000) / 1000);
+
+  function signed(maxTime: number): string {
+    const tx = new TransactionBuilder(new Account(BUYER.publicKey(), "1"), {
+      fee: BASE_FEE,
+      networkPassphrase: Networks.TESTNET,
+      timebounds: { minTime: 0, maxTime },
+    })
+      .addOperation(Operation.payment({ destination: DEST, asset: USDC, amount: "10" }))
+      .addMemo(Memo.text("pl_ref1"))
+      .build();
+    tx.sign(BUYER);
+    return tx.toXDR();
+  }
+
+  const relay = () =>
+    vi.spyOn(Horizon.Server.prototype, "submitTransaction").mockResolvedValue({ hash: "tx_relayed" } as never);
+
+  beforeEach(async () => {
+    await links.save(
+      makeLink({ id: "lnk_1", reference: "pl_ref1", status: "active", destination: DEST, expiresAt: EXPIRES_AT }),
+    );
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["no maxTime", 0],
+    ["a maxTime past the expiry and its grace", LATEST + 1],
+  ])("refuses a transaction with %s, and relays nothing", async (_name, maxTime) => {
+    const submit = relay();
+    await expectRejected(signed(maxTime), 400, /^payment_outlives_link$/);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("relays a transaction that ends within the grace after the expiry", async () => {
+    relay();
+    await expect(service.submitPayment("lnk_1", signed(LATEST))).resolves.toEqual({ txHash: "tx_relayed" });
+  });
+
+  it("puts no limit on a link that never expires", async () => {
+    await links.save(makeLink({ id: "lnk_1", reference: "pl_ref1", status: "active", destination: DEST }));
+    relay();
+    await expect(service.submitPayment("lnk_1", signed(0))).resolves.toEqual({ txHash: "tx_relayed" });
+  });
+});
+
 // ---------------------------------------------------------------------------
 //  Path payments (issue 4.65). While paying with another asset is switched on,
 //  a strict-receive path payment is a second accepted shape. Every check a

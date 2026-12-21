@@ -307,7 +307,7 @@ export async function buildPaymentXdr({ address, initial, payOption }: PaymentBu
   if (!account.sequence) {
     throw new WalletPaymentError("unavailable", "The wallet account sequence could not be read.");
   }
-  return buildPaymentTransaction(stellar, {
+  const unsignedXdr = buildPaymentTransaction(stellar, {
     source: { address, sequence: account.sequence },
     networkPassphrase: NETWORK_PASSPHRASE,
     feeStroops: BASE_FEE_STROOPS,
@@ -316,7 +316,14 @@ export async function buildPaymentXdr({ address, initial, payOption }: PaymentBu
     amount: paymentAmount,
     memo: initial.request.memo,
     option,
+    expiresAt: initial.link.expiresAt ?? null,
+    nowMs: serverNow(),
   });
+  // The checkout shows its expired state by the same clock.
+  if (unsignedXdr === null) {
+    throw new WalletPaymentError("unavailable", "This payment link has expired.");
+  }
+  return unsignedXdr;
 }
 
 /**

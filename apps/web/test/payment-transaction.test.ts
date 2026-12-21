@@ -42,10 +42,12 @@ const input = (over: Partial<PaymentTransactionInput> = {}): PaymentTransactionI
   asset: USDC,
   amount: "10",
   memo: "ref_1",
+  expiresAt: null,
+  nowMs: Date.now(),
   ...over,
 });
 
-const read = (xdr: string) => new stellar.Transaction(xdr, PASSPHRASE);
+const read = (xdr: string | null) => new stellar.Transaction(xdr!, PASSPHRASE);
 const assetOf = (asset: stellar.Asset) => (asset.isNative() ? "native" : `${asset.getCode()}:${asset.getIssuer()}`);
 
 afterEach(() => {
@@ -157,6 +159,29 @@ describe("buildPaymentTransaction — paying with the link's own asset", () => {
     const op = tx.operations[0] as stellar.Operation.Payment;
     expect(op.type).toBe("payment");
     expect(op.asset.isNative()).toBe(true);
+  });
+});
+
+describe("buildPaymentTransaction — link expiry", () => {
+  const NOW = EXPIRES_AT - 20_000;
+  const maxTimeOf = (over: Partial<PaymentTransactionInput>) => {
+    const xdr = buildPaymentTransaction(stellar, input({ nowMs: NOW, ...over }));
+    return xdr === null ? null : Number(read(xdr).timeBounds!.maxTime);
+  };
+
+  it("cuts a plain payment off at the link's expiry", () => {
+    expect(maxTimeOf({ expiresAt: NOW + 60_000 })).toBe(Math.floor((NOW + 60_000) / 1000));
+    expect(maxTimeOf({ expiresAt: NOW + 3_600_000 })).toBe(Math.floor(NOW / 1000) + 300);
+  });
+
+  it("gives a path payment the earlier of the quote's expiry and the link's", () => {
+    expect(maxTimeOf({ option: option(), expiresAt: NOW + 5_000 })).toBe(Math.floor((NOW + 5_000) / 1000));
+    expect(maxTimeOf({ option: option(), expiresAt: NOW + 3_600_000 })).toBe(Math.floor(EXPIRES_AT / 1000));
+  });
+
+  it("builds nothing once the link has expired", () => {
+    expect(maxTimeOf({ expiresAt: NOW })).toBeNull();
+    expect(maxTimeOf({ option: option(), expiresAt: NOW - 1 })).toBeNull();
   });
 });
 
