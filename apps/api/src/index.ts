@@ -199,6 +199,7 @@ async function main(): Promise<void> {
     max: Math.floor(env.rateLimitMax / 2),
     store: rateLimitStore,
     trustProxyHops: env.trustProxyHops,
+    name: "receipt",
   });
   // CORS for the public receipt endpoint (accessible from any origin). Both
   // of these must be registered before `app.route("/r", ...)`: Hono runs

@@ -229,3 +229,19 @@ describe("rateLimit store failure and degradation", () => {
     expect(metrics.rateLimitStoreErrorsTotal.render()).not.toContain("healthy_test");
   });
 });
+
+describe("limiters sharing one store", () => {
+  it("counts each named limiter separately for the same client", async () => {
+    const store = new MemoryStore();
+    const app = new Hono();
+    app.use("*", rateLimit({ windowMs: 60_000, max: 10, store, name: "global" }));
+    app.use("/strict", rateLimit({ windowMs: 60_000, max: 2, store, name: "strict" }));
+    app.get("/open", (c) => c.text("ok"));
+    app.get("/strict", (c) => c.text("ok"));
+
+    for (let i = 0; i < 3; i++) expect((await app.request("/open")).status).toBe(200);
+    expect((await app.request("/strict")).status).toBe(200);
+    expect((await app.request("/strict")).status).toBe(200);
+    expect((await app.request("/strict")).status).toBe(429);
+  });
+});
