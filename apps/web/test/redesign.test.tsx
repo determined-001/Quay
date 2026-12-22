@@ -116,34 +116,59 @@ describe("Reveal", () => {
     return container.firstElementChild as HTMLDivElement;
   }
 
-  it("stays visible when IntersectionObserver is unavailable", async () => {
-    // @ts-expect-error simulating missing API
-    globalThis.IntersectionObserver = undefined;
-    const el = await mountReveal();
-    expect(el.className).toContain("reveal--visible");
-  });
-
-  it("stays visible under prefers-reduced-motion: reduce", async () => {
-    globalThis.IntersectionObserver = vi.fn() as unknown as typeof IntersectionObserver;
-    window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia;
-    const el = await mountReveal();
-    expect(el.className).toContain("reveal--visible");
-  });
-
-  it("stays visible when already on screen at mount", async () => {
-    globalThis.IntersectionObserver = vi.fn() as unknown as typeof IntersectionObserver;
-    window.matchMedia = vi.fn().mockReturnValue({ matches: false }) as unknown as typeof window.matchMedia;
+  /** Without this every element sits at top 0, so the on-screen check would
+   *  keep it visible and the other two guards would never be exercised. */
+  function placeAt(top: number) {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
-      top: 0,
-      bottom: 100,
+      top,
+      bottom: top + 100,
       left: 0,
       right: 100,
       width: 100,
       height: 100,
       x: 0,
-      y: 0,
+      y: top,
       toJSON: () => ({}),
     });
+  }
+
+  const observer = () =>
+    vi.fn(function () {
+      return { observe: vi.fn(), disconnect: vi.fn() };
+    }) as unknown as typeof IntersectionObserver;
+
+  const motion = (reduce: boolean) =>
+    vi.fn().mockReturnValue({ matches: reduce }) as unknown as typeof window.matchMedia;
+
+  it("hides an element below the fold until it scrolls into view", async () => {
+    globalThis.IntersectionObserver = observer();
+    window.matchMedia = motion(false);
+    placeAt(5000);
+    const el = await mountReveal();
+    expect(el.className).toContain("reveal--armed");
+  });
+
+  it("stays visible when IntersectionObserver is unavailable", async () => {
+    // @ts-expect-error simulating missing API
+    globalThis.IntersectionObserver = undefined;
+    window.matchMedia = motion(false);
+    placeAt(5000);
+    const el = await mountReveal();
+    expect(el.className).toContain("reveal--visible");
+  });
+
+  it("stays visible under prefers-reduced-motion: reduce", async () => {
+    globalThis.IntersectionObserver = observer();
+    window.matchMedia = motion(true);
+    placeAt(5000);
+    const el = await mountReveal();
+    expect(el.className).toContain("reveal--visible");
+  });
+
+  it("stays visible when already on screen at mount", async () => {
+    globalThis.IntersectionObserver = observer();
+    window.matchMedia = motion(false);
+    placeAt(0);
     const el = await mountReveal();
     expect(el.className).toContain("reveal--visible");
   });

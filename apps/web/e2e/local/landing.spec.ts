@@ -19,9 +19,14 @@ test("landing page, dashboard gate, and theme persistence", async ({ page }) => 
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 
+  // Start from a dark system so that switching it to light is a real change:
+  // the browser default is already light.
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.getByRole("button", { name: "Match system" }).click();
   await expect(page.locator("html")).not.toHaveAttribute("data-theme");
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
   await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
   await expect(page.locator("html")).not.toHaveAttribute("data-theme");
 
   expect(consoleErrors).toEqual([]);
