@@ -403,6 +403,32 @@ see the `build` script in `apps/api/package.json`) and runs as the non-root
 | Embeddable widget (`/widget.js`) | **Real**, lightweight embeddable script rendering modal checkout. |
 | Auth | **Real, and enforced.** SEP-10 wallet login (`GET/POST /auth`) issues a short-lived session JWT (`sub`, `sellerId`, `jti`, `exp` ≤ 24h) and sets it as an httpOnly cookie; seller-authenticated middleware gates every `/webhooks` route and every `/links` route except the public checkout reads and submit (`GET /links/:id`, `POST /links/:id/submit`) and `GET /r/:reference` (401 unauthenticated, 404 for another seller's link, so ids are not confirmed), `POST /auth/logout` revokes a token by `jti`. Wallet-connect is wired in the dashboard and is how a seller signs in: the address they authenticate with becomes both their identity and their payout destination, so `POST /links` sets `destination` from the authenticated seller rather than from configuration. See [`docs/API.md`](docs/API.md#authentication). |
 
+### Protected payments: proof on the ledger
+
+_Note: belongs directly under the protected-payments summary (7.40) once `#763` merges._
+
+The `quay-protect` Soroban contract (`9.23`) and `deployments/testnet.json` are not yet deployed or merged on this branch, so no contract ID, wasm hash, or transaction hashes are recorded here yet:
+
+- **Contract ID:** Pending `9.23` deployment (`deployments/testnet.json` → `contractId`)
+- **Wasm hash:** Pending `9.23` deployment (`deployments/testnet.json` → `wasmHash`)
+
+| Action | Network | Transaction | What to look at |
+| --- | --- | --- | --- |
+| `pay` | Testnet | Pending `9.23` deployment | Buyer funds lock into the contract via `invoke_host_function`. |
+| `accept` | Testnet | Pending `9.23` deployment | Seller accepts the order and locks fulfillment commitment. |
+| `refund` | Testnet | Pending `9.23` deployment | Seller returns locked funds to the buyer. |
+| `reclaim` | Testnet | Pending `9.23` deployment | Buyer reclaims funds after the contract deadline passes. |
+| `confirm` | Testnet | Pending `9.23` deployment | Buyer confirms delivery to release protection. |
+| `release` | Testnet | Pending `9.23` deployment | Contract releases funds to the seller. |
+
+Stellar testnet resets periodically — see the [testnet and futurenet data reset schedule](https://developers.stellar.org/docs/networks#testnet-and-futurenet-data-reset). When a reset wipes prior transactions, re-run the demo and update `deployments/testnet.json`.
+
+Once `deployments/testnet.json` is committed, verify every row against Horizon with:
+
+```bash
+node scripts/check-proof-table.mjs
+```
+
 ---
 
 ## Before you go live (the parts code can't do)
