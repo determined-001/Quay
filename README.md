@@ -43,6 +43,34 @@ The loop, end to end:
 This is the non-custodial version of a hosted checkout (think Stripe-style PaymentIntent),
 built on the chain whose anchor network can actually settle to local rails.
 
+### Protected payments
+
+With a protected link, your payment waits in a public contract until the seller accepts the order; if they never do, you take it back yourself.
+
+- **Who can release the money:** the seller can collect only after accepting the order and either the buyer confirms delivery or the release window passes.
+- **Who can refund it:** the seller can refund at any time, and funds go back only to the wallet that paid.
+- **Who can reclaim it:** the buyer can reclaim the full payment after the accept deadline passes with no acceptance.
+- **No dispute arbiter in v1:** if there is a disagreement after acceptance, there is no third-party arbiter built into the contract.
+
+Protected payments are planned to ship dark behind `PROTECTED_PAYMENTS_ENABLED` (default off) and, when deployed on mainnet, will carry a **50 USDC per-payment cap** and be labeled **not yet audited**.
+
+### What is live where
+
+Filled strictly from the current repository config (`render.mainnet.yaml`, `render.yaml`, and `apps/api/src/env.ts`) — nothing is marked `Live` unless it is merged and enabled on that network today.
+
+| Piece | Mainnet | Testnet | Local |
+| --- | --- | --- | --- |
+| Direct payments | `Live` | `Live` | `Live` |
+| Off-ramp cash-out | `Built, off` (`OFFRAMP=none`) | `Live` (`OFFRAMP=testanchor`) | `Live` (`OFFRAMP=mock` by default) |
+| Refunds | `Not built` | `Not built` | `Not built` |
+| Invoices | `Not built` | `Not built` | `Not built` |
+| Pay in any asset | `Not built` | `Not built` | `Not built` |
+| Protected payments (contract) | `Not built` | `Not built` | `Not built` |
+| Protected payments (checkout) | `Not built` | `Not built` | `Not built` |
+| Seller record | `Not built` | `Not built` | `Not built` |
+
+When protected payments and refunds ship behind flags, their gating checks will apply before any deployment turns them on: refunds are gated by the refund probe, and protected payments are gated by issues 4.94, 5.74, 5.75, and the nightly probe 8.41 (mainnet will also carry the 50 USDC per-payment cap and "not yet audited" notice until an independent audit completes).
+
 ---
 
 ## Quickstart (5-Minute Integration)
@@ -212,6 +240,14 @@ wallet paying the seller's wallet directly, with no intermediate account. That
 is the whole payment path — checkout pages expose the seller's own
 `destination` address ([`apps/api/src/routes/links.ts`](apps/api/src/routes/links.ts),
 `toCheckoutView`) and buyers pay it straight from their wallet.
+
+**Protected payments contract (planned):** unlike the keys in the table above,
+the planned `quay-protect` contract is not something the server holds. It is
+designed with no admin key, no upgrade path, no pause switch, and no sweep
+function — funds can leave only to the seller after acceptance, or back to the
+wallet that originally paid. The contract source (`contracts/quay-protect/`) and
+its review checklist are not yet merged in this repository; links will be added
+here once they land.
 
 Threat handling and reporting live in [`SECURITY.md`](SECURITY.md); the full
 component and flow detail is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
