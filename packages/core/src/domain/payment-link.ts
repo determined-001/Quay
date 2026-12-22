@@ -19,6 +19,11 @@ export function assetEquals(a: AssetRef, b: AssetRef): boolean {
   return a.code === b.code && a.issuer === b.issuer;
 }
 
+export interface LinkProtection {
+  acceptSecs: number;
+  releaseSecs: number;
+}
+
 export type OffRampLinkStatus = "awaiting_transfer" | "pending" | "settled" | "failed";
 
 export interface PaymentLink {
@@ -33,6 +38,8 @@ export interface PaymentLink {
   title: string;
   amount: string; // requested amount, canonical decimal string
   asset: AssetRef;
+  /** Off by default; null means a plain payment link. */
+  protection?: LinkProtection | null;
   status: LinkStatus;
   // settlement (filled when paid)
   txHash: string | null;

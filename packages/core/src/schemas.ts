@@ -32,6 +32,10 @@ export const createLinkSchema = z.object({
   expiresInMinutes: z.number().int().positive().max(60 * 24 * 30).optional(),
   /** Internal flag set by the demo seed script. */
   isDemo: z.boolean().optional(),
+  protection: z.object({
+    acceptSecs: z.number().int().positive().max(60 * 60 * 24 * 90),
+    releaseSecs: z.number().int().positive().max(60 * 60 * 24 * 90),
+  }).strict().optional(),
 });
 export type CreateLinkBody = z.infer<typeof createLinkSchema>;
 

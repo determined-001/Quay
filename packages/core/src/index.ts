@@ -4,6 +4,9 @@ export * from "./domain/status";
 export * from "./domain/payment-link";
 export * from "./domain/refund";
 export * from "./domain/invoice";
+export * from "./domain/protected-order";
+export * from "./domain/protect-event";
+export * from "./domain/link-protection";
 
 // SEP-7
 export * from "./sep7/build-uri";
@@ -13,6 +16,7 @@ export * from "./matching/match-payment";
 
 // Ports (interfaces / seams)
 export * from "./ports/index";
+export * from "./ports/protected-payment-fake";
 
 // SEP-9 reusable KYC field catalogue and encoding validation
 export * from "./kyc/sep9";
