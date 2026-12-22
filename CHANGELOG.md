@@ -102,6 +102,10 @@ docs:check-env-docs` keeps it in step with the code.
 
 ### Added
 
+- The Stellar package now detects protected-payment event cursors older than
+  the RPC retention window, records the missing ledger range, and can replay
+  archived contract events with the beta `queryEvents` method. It never skips
+  directly to the latest ledger (issue #665).
 - `DELETE /invoices/:id/client-data` (issue #616), only while `INVOICES_ENABLED` is on: erases
   the client's name, email and address from one invoice and keeps the accounting record.
 - A shared Countdown component for accept and release deadlines (issue #712):

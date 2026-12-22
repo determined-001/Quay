@@ -58,6 +58,23 @@ mistake is possible in `apps/api/src/services/container.ts`, where
 `resolveServerSigningKeypair()` (`SERVER_SIGNING_SECRET`) and
 `resolveJwtSecret()` (`JWT_SECRET`) are also enforced at boot on public network.
 
+### Protected-payment event retention gaps
+
+The Soroban RPC node retains only a bounded event history. If the protected
+payment watcher cursor falls behind `oldestLedger`, the watcher records a
+`protect_events_gap` and invokes the gap hook; it does not restart from the
+latest ledger. Without an archive endpoint, events in the gap are unavailable
+from that RPC node. The caller must reconcile affected non-terminal orders
+against the contract's authoritative `get_order` state, and seller event
+counts must remain marked incomplete.
+
+To backfill before resuming retained-event polling, configure
+`SOROBAN_RPC_ARCHIVE_URL` as the watcher's `archiveUrl` option with an archive
+RPC provider that explicitly supports the beta `queryEvents` method (for
+example, a node built from Stellar's `archive-node-beta` tag). This method is
+not available on standard RPC nodes. Leave the option unset when no such
+endpoint is configured; gaps are recorded and surfaced rather than hidden.
+
 ### Scaling past one instance
 
 Three structures are per-process unless `REDIS_URL` is set (two of them) or
