@@ -4,6 +4,7 @@ export * from "./domain/status";
 export * from "./domain/payment-link";
 export * from "./domain/refund";
 export * from "./domain/invoice";
+export * from "./domain/order-id";
 
 // SEP-7
 export * from "./sep7/build-uri";
