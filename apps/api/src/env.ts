@@ -242,6 +242,12 @@ export const env = {
   // Consecutive Horizon failures (after retries) before /health reports
   // degraded and (if HORIZON_URL_FALLBACK is set) the watcher switches to it.
   horizonDegradedThreshold: num("HORIZON_DEGRADED_THRESHOLD", 3),
+  // Ledger the contract was deployed in (printed by the deploy script, 9.23).
+  // When unset the watcher starts at RPC's oldestLedger; when set it clamps to
+  // that but never before RPC's retention window (see initialStartLedger).
+  protectStartLedger: process.env.PROTECT_START_LEDGER?.trim()
+    ? num("PROTECT_START_LEDGER", 0)
+    : undefined,
   usdcIssuer:
     network === "public"
       ? req("USDC_ISSUER_PUBLIC")
@@ -410,6 +416,11 @@ export const env = {
   // Invoices capability flag (issue 8.31). Defaults to false on public, true
   // on testnet / local dev. Set explicitly via INVOICES_ENABLED="true"|"false".
   invoicesEnabled,
+  // Protected payments (issues 4.85 / 8.39). Off unless explicitly switched
+  // on: "1" or "true". /ready reports the protect watcher's lag only when
+  // this is on; the fields never change readiness `ok`.
+  protectedPaymentsEnabled:
+    process.env.PROTECTED_PAYMENTS_ENABLED === "1" || process.env.PROTECTED_PAYMENTS_ENABLED === "true",
   // Which assets a buyer may pay a link with through a path payment (issue
   // 4.64): a comma-separated allowlist such as "native,EURC:GDHU...". Unset
   // means native (XLM) alone, so no asset is offered that nobody chose to
