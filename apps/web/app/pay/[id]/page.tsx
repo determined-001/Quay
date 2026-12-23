@@ -1,9 +1,45 @@
+import type { Metadata } from "next";
 import { api, CheckoutError } from "../../../lib/api";
+import { getProtectedSellerRecord, protectedPaymentsEnabled } from "../../../lib/protected-payments";
+import { SellerRecordCard } from "../../components/SellerRecordCard";
 import CheckoutClient from "../../components/CheckoutClient";
 import Logo from "../../components/Logo";
 import NetworkChip from "../../components/NetworkChip";
 import { PublicErrorPanel } from "../../components/PublicErrorPanel";
 import ThemeToggle from "../../components/ThemeToggle";
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const { id } = await params;
+
+  try {
+    const data = await api.getLink(id);
+    const title = `${data.link.title}: ${data.link.amount} ${data.link.asset.code}`;
+
+    if (protectedPaymentsEnabled()) {
+      const record = getProtectedSellerRecord(data);
+      if (record) {
+        const description = `Protected payment. Seller record: paid ${record.paid}, refunded ${record.refunded}, reclaimed ${record.reclaimed}. Counts, not a rating.`;
+        return {
+          title,
+          description,
+          openGraph: {
+            title,
+            description,
+            images: [{ url: `/pay/${encodeURIComponent(id)}/preview`, width: 1200, height: 630 }],
+          },
+        };
+      }
+    }
+
+    return { title };
+  } catch {
+    return { title: "Payment link" };
+  }
+}
 
 export default async function PayPage({
   params,
@@ -35,6 +71,12 @@ export default async function PayPage({
     );
   }
 
+  // A failed record fetch never blocks payment: the card is simply absent.
+  const protectedLink = protectedPaymentsEnabled() && Boolean(data.link.protection);
+  const record = protectedLink
+    ? await api.getSellerRecord(data.link.destination).catch(() => null)
+    : null;
+
   return (
     <main className={isEmbed ? "shell shell--embed" : "shell shell--narrow"}>
       {!isEmbed && (
@@ -51,6 +93,9 @@ export default async function PayPage({
       )}
       <div className={isEmbed ? "panel panel--embed" : "panel"}>
         <CheckoutClient initial={data} embed={isEmbed} payWith={pay === "link-asset" ? "link-asset" : "any"} />
+        {record?.counts && (
+          <SellerRecordCard address={data.link.destination} record={record} compact={isEmbed} />
+        )}
       </div>
     </main>
   );
