@@ -14,12 +14,12 @@
   "deployedAt": "2026-12-23T15:28:18.454Z",
   "proof": {
     "deployTx": "a8d7553a3d65858db89fd93f1dbf4b656db6a9cc9e7300805a02a730a4803395",
-    "pay": null,
-    "accept": null,
-    "refund": null,
-    "reclaim": null,
-    "confirm": null,
-    "release": null
+    "pay": "a3e458356a47491a82c87a7954dd245f9bc76935e8941b2b6ea1a4d6b4a71422",
+    "accept": "5138c5c890de7ce06be1673faf5142660fb46a764058be1ed7474281de18a9a2",
+    "refund": "ca0c7d9fff5134b5db2853a44ddbebc5db0c0ec4981f99b5fd9d75babc4ee602",
+    "reclaim": "7ca8647ef2ef0b27c2c34d49140dc097f2cc38ce152faa297b1d4423b71be6e5",
+    "confirm": "a7ddb994b2fc60fc2239700d794e6f81ee1b1d015b963a1ddfc6dd3fcb496216",
+    "release": "d25e2e57db6644480a5ca3bd429d6bfa63244c48d0a6af5153e1e012b76ddbbc"
   },
   "previous": []
 }

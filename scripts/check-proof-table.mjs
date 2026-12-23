@@ -32,6 +32,32 @@ function extractTxHash(entry) {
   return "";
 }
 
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+/** The 32 raw bytes inside a `C...` contract id (strkey: version, payload, checksum). */
+function contractBytes(contractId) {
+  let bits = "";
+  for (const char of contractId) {
+    const index = BASE32.indexOf(char);
+    if (index === -1) return null;
+    bits += index.toString(2).padStart(5, "0");
+  }
+  const bytes = Buffer.from((bits.match(/.{8}/g) ?? []).map((b) => parseInt(b, 2)));
+  return bytes.length === 35 ? bytes.subarray(1, 33) : null;
+}
+
+/**
+ * Horizon gives each parameter as base64 XDR. The first is the invoked contract's
+ * address: ScVal tag 18 (address), address type 1 (contract), then its 32 bytes.
+ */
+function firstParameterIsContract(parameters, contractId) {
+  const raw = contractBytes(contractId);
+  const first = parameters[0];
+  if (!raw || first?.type !== "Address" || typeof first.value !== "string") return false;
+  const expected = Buffer.concat([Buffer.from([0, 0, 0, 18, 0, 0, 0, 1]), raw]);
+  return Buffer.from(first.value, "base64").equals(expected);
+}
+
 /**
  * Returns true if a Horizon operation record is an `invoke_host_function`
  * targeting the given Soroban contract ID.
@@ -49,6 +75,7 @@ export function operationInvokesContract(op, contractId) {
     return true;
   }
   if (Array.isArray(op.parameters)) {
+    if (firstParameterIsContract(op.parameters, contractId)) return true;
     return op.parameters.some((param) => {
       if (typeof param === "string") return param.includes(contractId);
       if (param && typeof param.value === "string") {

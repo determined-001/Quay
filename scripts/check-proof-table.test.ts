@@ -297,3 +297,24 @@ describe("verifyProofTable", () => {
     expect(result.errors[0]).toContain(TESTNET_RESET_MESSAGE);
   });
 });
+
+// Recorded from Horizon testnet: the parameters of a real `pay` on quay-protect.
+describe("operationInvokesContract with a real Horizon record", () => {
+  const op = {
+    type: "invoke_host_function",
+    function: "HostFunctionTypeHostFunctionTypeInvokeContract",
+    parameters: [
+      { type: "Address", value: "AAAAEgAAAAGT+9E2QmfiV45HvvKlQ0EaFIeWbuFSHQdUcwnazigE6A==" },
+      { type: "Sym", value: "AAAADwAAAANwYXkA" },
+    ],
+  };
+
+  it("finds the invoked contract in the XDR, and only that one", () => {
+    expect(
+      operationInvokesContract(op, "CCJ7XUJWIJT6EV4OI67PFJKDIENBJB4WN3QVEHIHKRZQTWWOFACORFYF"),
+    ).toBe(true);
+    expect(
+      operationInvokesContract(op, "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA"),
+    ).toBe(false);
+  });
+});
