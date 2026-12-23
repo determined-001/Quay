@@ -4,6 +4,48 @@ Soroban contract for Quay protected payments.
 
 > **Status:** in development. This contract is **not audited**.
 
+## What it does
+
+A buyer's USDC is held by the contract until it goes to one of two addresses fixed at payment time: the seller or the buyer.
+
+```
+pay ──> Held ──accept──> Accepted ──confirm / release──> Released
+          │                  │
+          │                  └──refund (in full)──> Refunded
+          ├──refund (in full)──> Refunded
+          └──reclaim (after the accept deadline)──> Reclaimed
+```
+
+| Call | Who signs | When | Money goes |
+| --- | --- | --- | --- |
+| `pay` | buyer | any time, once per order id | buyer to contract |
+| `accept` | seller | `Held`, `now <= accept_deadline` | stays |
+| `refund` | seller | `Held` or `Accepted`, up to what remains | contract to buyer |
+| `reclaim` | nobody | `Held`, `now > accept_deadline` | contract to buyer |
+| `confirm` | buyer | `Accepted` | contract to seller |
+| `release` | nobody | `Accepted`, `now >= release_at` | contract to seller |
+
+`get_order` and `config` are read-only. Every state change publishes one event with topics `(name, seller, order_id)`; the table of fields is in `src/events.rs`.
+
+## What it can never do
+
+- There is no admin, owner, upgrade, pause or sweep function.
+- No call takes a destination address for money: refunds and reclaims go to the stored buyer, confirms and releases to the stored seller.
+- The settings (token, cap, window bounds) are set once, at deployment.
+
+Limits to know: if the receiving account removes its USDC trustline or the issuer freezes it, the transfer fails and the money stays held until that account can receive it. There is no arbiter: once accepted, only the seller can send money back.
+
+## Build and test
+
+Needs Rust 1.91+, the `wasm32v1-none` target and Stellar CLI 30 or newer.
+
+```bash
+cd contracts
+cargo test
+cargo clippy --all-targets -- -D warnings
+stellar contract build
+```
+
 ## Errors
 
 Numeric error codes are permanent ABI values exposed in the contract interface and consumed by `@checkout/soroban`, the API, and the web client. **Never renumber or reuse a code; add new ones at the end.**
