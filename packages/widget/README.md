@@ -130,6 +130,10 @@ npm run build
 The build writes `dist/widget.js`, copies it to `apps/web/public/widget.js`,
 and enforces a hard gzipped size budget of **5 KB (5120 bytes)**.
 
+## Example page
+
+[`examples/protected-shop`](../../examples/protected-shop/) is a static shop page using the widget.
+
 ## Link from root README
 
 See the root README quickstart for the script-tag integration example.

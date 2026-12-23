@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Example shop with Quay checkout</title>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.5; }
+      article { border-top: 1px solid #ccc; padding: 1rem 0; }
+      button { font: inherit; padding: 0.5rem 1rem; cursor: pointer; }
+      #status { min-height: 1.5rem; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <h1>Example shop</h1>
+
+    <article>
+      <h2>Sticker pack</h2>
+      <p>Sent straight away. The money goes directly to the seller.</p>
+      <button id="buy-plain">Buy</button>
+    </article>
+
+    <article>
+      <h2>Hand-made bag</h2>
+      <p>Made to order. Protected payment: a contract holds the money until the order is settled.</p>
+      <button id="buy-protected">Buy with protection</button>
+    </article>
+
+    <p id="status" role="status"></p>
+
+    <!--
+      What your server should do (do not rely on this page: a buyer controls it).
+      Listen for the order.held, order.accepted and order.released webhooks and
+      ship only after order.accepted. See docs/API.md in the Quay repository.
+    -->
+
+    <script>
+      // Replace these three values with your own.
+      const CONFIG = {
+        host: "http://localhost:3000", // your Quay checkout
+        plainLinkId: "lnk_replace_me_plain",
+        protectedLinkId: "lnk_replace_me_protected",
+      };
+
+      const status = document.getElementById("status");
+      document.getElementById("buy-plain").dataset.quayLink = CONFIG.plainLinkId;
+      document.getElementById("buy-protected").dataset.quayLink = CONFIG.protectedLinkId;
+
+      const widget = document.createElement("script");
+      widget.src = CONFIG.host + "/widget.js";
+      widget.onerror = () => (status.textContent = "Could not load the checkout from " + CONFIG.host + ".");
+      widget.onload = () => {
+        window.Quay.on("quay:paid", (event) => {
+          if (event.linkId !== CONFIG.protectedLinkId) {
+            status.textContent = "Payment received.";
+            return;
+          }
+          // Held money is not a completed sale: never say "paid" or "complete" here.
+          const deadline = event.protection && event.protection.acceptDeadline;
+          status.textContent = deadline
+            ? "Payment held: the seller has until " + new Date(deadline * 1000).toLocaleString() + " to accept."
+            : "Payment held: waiting for the seller to accept.";
+        });
+        window.Quay.on("quay:error", (event) => {
+          status.textContent = "Checkout error: " + (event.error || "unknown");
+        });
+      };
+      document.body.appendChild(widget);
+    </script>
+  </body>
+</html>

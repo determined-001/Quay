@@ -75,7 +75,8 @@ Refunds are switched off everywhere (`REFUNDS_ENABLED`) until the refund probe p
 
 ## Quickstart (5-Minute Integration)
 
-Widget API reference: [packages/widget/README.md](./packages/widget/README.md).
+Widget API reference: [packages/widget/README.md](./packages/widget/README.md). A static example shop page is in
+[examples/protected-shop](./examples/protected-shop/).
 
 ### 1. Install the Widget
 Embed the lightweight modal checkout script tag in your HTML and attach it to any button:
