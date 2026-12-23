@@ -405,8 +405,6 @@ see the `build` script in `apps/api/package.json`) and runs as the non-root
 
 ### Protected payments: proof on the ledger
 
-_Note: belongs directly under the protected-payments summary (7.40) once `#763` merges._
-
 The `quay-protect` Soroban contract (`9.23`) and `deployments/testnet.json` are not yet deployed or merged on this branch, so no contract ID, wasm hash, or transaction hashes are recorded here yet:
 
 - **Contract ID:** Pending `9.23` deployment (`deployments/testnet.json` → `contractId`)
