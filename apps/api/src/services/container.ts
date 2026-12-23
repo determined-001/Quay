@@ -159,6 +159,17 @@ export interface Container {
   ready(): Promise<boolean>;
   getWatcherCircuitBreakerStatus(): AccountCircuitBreakerStatus[];
   getWatcherMetrics(): WatcherMetrics;
+  /** Protect-watcher diagnostics for GET /ready (issue 8.39). Null when
+   *  protected payments are off. Lag never fails readiness. Optional so
+   *  partial test containers stay valid until the 4.73 watcher lands. */
+  getProtectWatcherMetrics?(): ProtectWatcherMetrics | null;
+}
+
+/** State GET /ready reports for the protect event watcher (issue 8.39). */
+export interface ProtectWatcherMetrics {
+  lagSeconds: number;
+  lastLedger: number | null;
+  startedAt: string | null;
 }
 
 export async function createContainer(): Promise<Container> {
@@ -459,6 +470,11 @@ export async function createContainer(): Promise<Container> {
   };
 
   let stopPoller: (() => void) | null = null;
+  // Placeholder until the 4.73 protect watcher lands: /ready still needs a
+  // startedAt so the uptime check can apply its 5-minute catch-up grace.
+  let protectWatcherStartedAt: string | null = env.protectedPaymentsEnabled
+    ? new Date().toISOString()
+    : null;
   let stopRevocationSweep: (() => void) | null = null;
   let stopRetentionSweep: (() => void) | null = null;
   let stopAuditSweep: (() => void) | null = null;
@@ -509,6 +525,9 @@ export async function createContainer(): Promise<Container> {
       allowedOrigins: env.corsOrigins,
     },
     start() {
+      if (env.protectedPaymentsEnabled) {
+        protectWatcherStartedAt = new Date().toISOString();
+      }
       if (env.e2eTestMode) {
         // The watcher is the one component that reaches out to Horizon on its
         // own; in e2e mode payments are injected through /__test__/pay at the
@@ -590,6 +609,17 @@ export async function createContainer(): Promise<Container> {
     },
     getWatcherMetrics() {
       return loop.getMetrics();
+    },
+    getProtectWatcherMetrics() {
+      if (!env.protectedPaymentsEnabled) return null;
+      // 4.73 will replace these placeholders with the live watcher's lag and
+      // last processed ledger. Until then a flag-on instance reports caught-up
+      // (lag 0) so /ready stays diagnostic rather than inventing a lag.
+      return {
+        lagSeconds: 0,
+        lastLedger: null,
+        startedAt: protectWatcherStartedAt,
+      };
     },
     async ready() {
       try {
