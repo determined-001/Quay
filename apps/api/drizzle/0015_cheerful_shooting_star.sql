@@ -1,0 +1,1 @@
+ALTER TABLE `protected_orders` ADD `accept_warned_at` integer;
