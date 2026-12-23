@@ -38,7 +38,7 @@ export interface ProtectedPaymentDeps {
   links: LinkRepository;
   orders: ProtectedOrderRepository;
   prepared: ProtectedPreparedTxRepository;
-  client: Pick<ProtectClient, "buildPay" | "buildAccept" | "buildRefund" | "buildRelease">;
+  client: Pick<ProtectClient, "buildPay" | "buildAccept" | "buildRefund" | "buildRelease" | "buildReclaim" | "buildConfirm">;
   preflight: (input: {
     buyer: string;
     seller: string;
@@ -170,6 +170,64 @@ export class ProtectedPaymentService {
       this.deps.client.buildRelease({ source: link.destination, orderId: order.orderId }),
     );
     return this.store(link.id, order.orderId, "release", link.destination, null, call);
+  }
+
+  /** After the accept deadline anyone may send this; the contract pays only the stored buyer (4.79). */
+  async prepareReclaim(linkId: string, orderId: string, source: string) {
+    const { link, order } = await this.buyerOrder(linkId, orderId);
+    if (order.state === "accepted") throw new HttpError(409, "not_held");
+    if (order.state !== "held") throw new HttpError(409, "order_closed");
+    if (this.nowSecs() <= order.acceptDeadline) {
+      throw new HttpError(409, "accept_deadline_not_passed", { acceptDeadline: order.acceptDeadline * 1000 });
+    }
+    // Checked first: the token's own error codes overlap the protect contract's.
+    const check = await this.deps.preflight({
+      buyer: order.buyer,
+      seller: order.seller,
+      usdc: order.asset,
+      amount: order.remaining,
+      feeStroops: 0n,
+    });
+    if (
+      !check.ok &&
+      ["buyer_account_not_found", "buyer_no_trustline", "buyer_trustline_not_authorized"].includes(check.reason)
+    ) {
+      throw new HttpError(422, "buyer_cannot_receive", { reason: check.reason });
+    }
+    const call = await mapContractErrors(async () => {
+      try {
+        return await this.deps.client.buildReclaim({ source, orderId });
+      } catch (err) {
+        if (err instanceof Error && err.message.startsWith("Account not found")) {
+          throw new HttpError(422, "source_account_missing");
+        }
+        throw err;
+      }
+    });
+    const stored = await this.store(link.id, orderId, "reclaim", source, null, call);
+    return { ...stored, isBuyer: source === order.buyer };
+  }
+
+  /** Only the paying wallet. A wrong address reads like an unknown order, so nobody can probe who paid. */
+  async prepareConfirm(linkId: string, orderId: string, buyer: string): Promise<PreparedResponse> {
+    const { link, order } = await this.buyerOrder(linkId, orderId);
+    if (buyer !== order.buyer) throw new HttpError(404, "not_found");
+    if (order.state === "held") throw new HttpError(409, "not_accepted");
+    if (order.state !== "accepted") throw new HttpError(409, "order_closed");
+    const call = await mapContractErrors(() => this.deps.client.buildConfirm({ buyer: order.buyer, orderId }));
+    return this.store(link.id, orderId, "confirm", order.buyer, null, call);
+  }
+
+  /** An order matched to this link, or one this link prepared that was left unmatched (4.73). */
+  private async buyerOrder(linkId: string, orderId: string): Promise<{ link: PaymentLink; order: ProtectedOrder }> {
+    const link = await this.deps.links.findById(linkId);
+    const order = await this.deps.orders.findByOrderId(orderId);
+    if (!link || !order) throw new HttpError(404, "not_found");
+    if (order.linkId !== linkId) {
+      const prepared = await this.deps.prepared.findByOrderId(orderId, "pay");
+      if (prepared?.linkId !== linkId) throw new HttpError(404, "not_found");
+    }
+    return { link, order };
   }
 
   /** The one relay for every prepared call: it must be byte for byte what was prepared. */
