@@ -1,0 +1,26 @@
+{
+  "name": "@checkout/soroban",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "main": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "gen:bindings": "node scripts/gen-bindings.mjs",
+    "check:bindings": "node scripts/gen-bindings.mjs --check"
+  },
+  "dependencies": {
+    "@checkout/core": "workspace:*",
+    "@checkout/stellar": "workspace:*",
+    "@stellar/stellar-sdk": "16.2.0",
+    "buffer": "6.0.3"
+  },
+  "devDependencies": {
+    "vitest": "4.1.10",
+    "@vitest/coverage-v8": "4.1.10"
+  }
+}
