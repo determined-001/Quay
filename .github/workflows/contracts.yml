@@ -1,0 +1,113 @@
+name: Contracts
+
+on:
+  pull_request:
+    paths:
+      - "contracts/**"
+      - "scripts/check-contract-*.mjs"
+      - ".github/workflows/contracts.yml"
+  push:
+    branches: [dev, main]
+    paths:
+      - "contracts/**"
+      - "scripts/check-contract-*.mjs"
+      - ".github/workflows/contracts.yml"
+
+permissions:
+  contents: read
+
+env:
+  STELLAR_CLI_VERSION: "30.1.0"
+
+jobs:
+  contracts:
+    name: quay-protect (fmt, clippy, test, wasm)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          targets: wasm32v1-none
+          components: clippy, rustfmt
+
+      - name: Cache Cargo and build target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            contracts/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('contracts/Cargo.lock', 'contracts/rust-toolchain.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Cache Stellar CLI
+        id: cache-stellar
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bin/stellar
+          key: ${{ runner.os }}-stellar-cli-${{ env.STELLAR_CLI_VERSION }}
+
+      - name: Install pinned Stellar CLI
+        if: steps.cache-stellar.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y pkg-config libdbus-1-dev libudev-dev
+          mkdir -p ~/.local/bin
+          cargo install --locked stellar-cli --version "${STELLAR_CLI_VERSION}" --root ~/.local
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Add cached Stellar CLI to PATH
+        if: steps.cache-stellar.outputs.cache-hit == 'true'
+        run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run tests
+        run: cargo test
+
+      - name: Fail on uncommitted test snapshots
+        working-directory: .
+        run: git diff --exit-code -- contracts/
+
+      - name: Build optimized wasm
+        run: stellar contract build
+
+      - name: Check the contract surface
+        working-directory: .
+        run: node scripts/check-contract-surface.mjs
+
+      - name: Record wasm size and SHA-256 hash
+        run: |
+          WASM="target/wasm32v1-none/release/quay_protect.wasm"
+          SIZE=$(wc -c < "$WASM")
+          HASH=$(stellar contract info hash --wasm "$WASM")
+          {
+            echo "### quay-protect wasm"
+            echo ""
+            echo "- Path: \`contracts/$WASM\`"
+            echo "- Size: \`$SIZE\` bytes"
+            echo "- SHA-256: \`$HASH\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload wasm artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quay-protect-wasm
+          path: contracts/target/wasm32v1-none/release/quay_protect.wasm
+          retention-days: 30
+
+      # Last, so a size failure never hides a test or surface failure.
+      # 14336 = the merged contract (12798 bytes) + 10%, rounded up to a KiB.
+      - name: Check wasm size budget
+        working-directory: .
+        run: node scripts/check-contract-size.mjs --wasm contracts/target/wasm32v1-none/release/quay_protect.wasm --budget 14336

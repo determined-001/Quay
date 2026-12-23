@@ -222,5 +222,27 @@ describe("modal interaction", () => {
       document.getElementById("pay")!.click();
       expect(iframe().src).toContain("/pay/lnk_legacy?embed=true");
     });
+
+    it("passes protection through on quay:paid and omits it for plain links", () => {
+      const onPaid = vi.fn();
+      Quay.open({ linkId: "lnk_1", host: HOST, onPaid });
+
+      post({ type: "quay:paid", linkId: "lnk_1", link: { id: "lnk_1" } }, HOST);
+      expect(onPaid).toHaveBeenLastCalledWith({
+        type: "quay:paid",
+        linkId: "lnk_1",
+        link: { id: "lnk_1" },
+      });
+      expect("protection" in onPaid.mock.calls[0]![0]).toBe(false);
+
+      const protection = { state: "held", orderId: "a".repeat(64), acceptDeadline: 1_700_086_400 };
+      post({ type: "quay:paid", linkId: "lnk_1", link: { id: "lnk_1" }, protection }, HOST);
+      expect(onPaid).toHaveBeenLastCalledWith({
+        type: "quay:paid",
+        linkId: "lnk_1",
+        link: { id: "lnk_1" },
+        protection,
+      });
+    });
   });
 });

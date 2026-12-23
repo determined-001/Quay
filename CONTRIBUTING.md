@@ -84,6 +84,30 @@ run code on your machine. So:
 - Never add a package to satisfy an import that an assistant wrote. Check the
   import against `package.json` first.
 
+### Rust dependencies
+
+The contract (`contracts/quay-protect`) holds buyer funds, so its dependency
+tree is checked against the RustSec advisory database on every change to
+`contracts/` and weekly (`.github/workflows/rust-advisories.yml`). A weekly
+failure opens an issue labelled `rust-advisory`. Run the same checks before
+adding or upgrading a crate:
+
+```bash
+cargo install --locked cargo-deny@0.22.3 cargo-audit@0.23.0
+cd contracts
+cargo deny check
+cargo audit --deny warnings $(sed -n 's/.*id = "\(RUSTSEC-[0-9-]*\)".*/--ignore \1/p' deny.toml)
+```
+
+`contracts/deny.toml` allows crates.io only (no git or other registries), a
+short list of licences, and no wildcard versions. If an advisory cannot be
+fixed by upgrading, add it to `[advisories] ignore` there, never anywhere else,
+with its `id` and a `reason`: how the crate gets into the tree, why it does not
+reach the contract's wasm (`cargo tree --target wasm32v1-none -e normal -i
+<crate>` is empty for a test-only one), and what would lift the entry. A new
+licence goes into `[licenses] allow` only after reading it, with a comment
+naming the crate that needs it.
+
 ## Prerequisites
 
 - Node 22 (what CI and the API's Docker image run)
@@ -268,10 +292,12 @@ from [`vitest.shared.ts`](vitest.shared.ts) (a 10 s test timeout, because
 `coverage()` in [`vitest.coverage.ts`](vitest.coverage.ts); a new package should
 do the same. If you change domain logic in `packages/core`, add or update
 the corresponding unit tests (`packages/core/test/`). New behaviour in the API,
-worker, or adapters should come with tests where practical. If you change
-`LINK_STATUSES`/`TRANSITIONS` in `packages/core/src/domain/status.ts`, run
-`pnpm docs:status-diagram` and update the pasted copy in
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) to match.
+worker, or adapters should come with tests where practical. If you change `LINK_STATUSES`/`TRANSITIONS` in `packages/core/src/domain/status.ts`
+or `PROTECTED_ORDER_STATES`/`PROTECTED_ORDER_TRANSITIONS` in
+`packages/core/src/domain/protected-order.ts`, run `pnpm docs:status-diagram` and
+update the pasted copies in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+(`docs/generated/status-diagram.mmd` and `docs/generated/protected-order-diagram.mmd`)
+to match.
 
 ### Documentation & Link Checking
 
@@ -290,6 +316,25 @@ node scripts/check-project-hosts.mjs
 ```
 
 **Adding an exclusion**: If a URL is a placeholder (such as an example domain or environment variable), returns non-200 by design when queried without parameters (like friendbot), or blocks automated bots/rate-limits CI, add a regex pattern to the `exclude` list in [`lychee.toml`](lychee.toml) along with a comment explaining why. The host check does not read `lychee.toml`: a project host that the docs name only to say it is retired goes in `RETIRED_HOSTS` in [`scripts/check-project-hosts.mjs`](scripts/check-project-hosts.mjs).
+
+---
+
+## Contracts
+
+To work on `contracts/quay-protect`, run the same checks CI runs in
+[`.github/workflows/contracts.yml`](.github/workflows/contracts.yml) locally from
+`contracts/`:
+
+```bash
+cd contracts
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+stellar contract build
+```
+
+Commit any updated snapshot files under `contracts/quay-protect/test_snapshots/` —
+CI runs `git diff --exit-code -- contracts/` and fails on uncommitted snapshots.
 
 ---
 

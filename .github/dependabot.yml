@@ -28,6 +28,26 @@ updates:
           - version-update:semver-minor
           - version-update:semver-patch
 
+  # The contract's crate (contracts/quay-protect, one Cargo.lock under
+  # contracts/). Security updates only, like npm: the rust-advisories workflow
+  # fails on an advisory, and this opens the fix for it.
+  - package-ecosystem: cargo
+    directory: "/contracts"
+    schedule:
+      interval: monthly
+    groups:
+      cargo-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+    open-pull-requests-limit: 3
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
+
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

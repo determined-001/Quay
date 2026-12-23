@@ -18,6 +18,7 @@
 // Exit code is 0 only when every blocking check passes. Warnings never fail
 // the run; they are the things that degrade a feature rather than lose money.
 
+import { readFileSync } from "node:fs";
 import { argv, env as processEnv, exit } from "node:process";
 
 /**
@@ -245,6 +246,34 @@ export function checkScaling(env) {
   );
 }
 
+/**
+ * Protected payments (8.37): with the flag on, the RPC and contract must be the mainnet ones.
+ * `deployment` is deployments/mainnet.json, or null when it does not exist.
+ */
+export function checkProtectedPayments(env, deployment = readMainnetDeployment()) {
+  const id = "protected-payments";
+  if (env.PROTECTED_PAYMENTS_ENABLED !== "true") {
+    return skip(id, "PROTECTED_PAYMENTS_ENABLED is off.");
+  }
+  const { SOROBAN_RPC_URL: rpc, PROTECT_CONTRACT_ID: contract } = env;
+  if (!rpc || !contract) return fail(id, "SOROBAN_RPC_URL and PROTECT_CONTRACT_ID must both be set.");
+  if (!/^C[A-Z2-7]{55}$/.test(contract)) return fail(id, "PROTECT_CONTRACT_ID is not a contract ID.");
+  if (/testnet|futurenet/i.test(rpc)) return fail(id, "SOROBAN_RPC_URL points at a test network.");
+  if (!deployment) return fail(id, "deployments/mainnet.json is missing, so the contract cannot be checked.");
+  if (deployment.contractId !== contract) {
+    return fail(id, "PROTECT_CONTRACT_ID differs from deployments/mainnet.json.");
+  }
+  return pass(id, `Contract ${contract} matches deployments/mainnet.json.`);
+}
+
+function readMainnetDeployment() {
+  try {
+    return JSON.parse(readFileSync(new URL("../deployments/mainnet.json", import.meta.url), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
 /** Every static check, in report order. */
 export function runStaticChecks(env) {
   return [
@@ -256,6 +285,7 @@ export function runStaticChecks(env) {
     ...checkSecrets(env),
     ...checkWebEnv(env),
     checkScaling(env),
+    checkProtectedPayments(env),
   ];
 }
 

@@ -1,3 +1,4 @@
+import type { LinkProtection } from "./link-protection";
 import type { LinkStatus } from "./status";
 
 /** A reference to a Stellar asset. `null` issuer means native XLM. */
@@ -73,6 +74,11 @@ export interface PaymentLink {
   expiresAt: number | null; // epoch ms
   /** True for rows created by the demo seed script. Displayed as a badge in the UI. */
   isDemo: boolean;
+  /**
+   * Pay through quay-protect, with these windows (1.18). Absent or `null` is a
+   * plain link, which is every link until protected payments are enabled.
+   */
+  protection?: LinkProtection | null;
   createdAt: number;
   updatedAt: number;
 }

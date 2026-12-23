@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { isPositiveAmount } from "./domain/money";
+import { isPositiveAmount, isValidAmount } from "./domain/money";
+import { PROTECTED_ORDER_STATES } from "./domain/protected-order";
 
 // Asset is restricted to a small allowlist for the MVP: USDC (issued) or native XLM.
 // The issuer for USDC is resolved server-side from config, so the client only
@@ -21,6 +22,20 @@ export const submitRefundSchema = z.object({
 });
 export type SubmitRefundBody = z.infer<typeof submitRefundSchema>;
 
+/** Longest window the schema accepts, so the input is bounded. The contract's
+ *  own bounds are checked by `validateLinkProtection`, which knows them. */
+const MAX_PROTECTION_WINDOW_SECS = 90 * 24 * 60 * 60;
+
+/** The shape of a link's protection option (1.18). Shape only: whether the
+ *  windows fit quay-protect's bounds is `validateLinkProtection`'s job. */
+export const linkProtectionSchema = z
+  .object({
+    acceptSecs: z.number().int().positive().max(MAX_PROTECTION_WINDOW_SECS),
+    releaseSecs: z.number().int().positive().max(MAX_PROTECTION_WINDOW_SECS),
+  })
+  .strict();
+export type LinkProtectionBody = z.infer<typeof linkProtectionSchema>;
+
 export const createLinkSchema = z.object({
   title: z.string().trim().min(1).max(120),
   amount: z
@@ -32,6 +47,8 @@ export const createLinkSchema = z.object({
   expiresInMinutes: z.number().int().positive().max(60 * 24 * 30).optional(),
   /** Internal flag set by the demo seed script. */
   isDemo: z.boolean().optional(),
+  /** Pay through quay-protect (1.18). Off unless given; no default. */
+  protection: linkProtectionSchema.optional(),
 });
 export type CreateLinkBody = z.infer<typeof createLinkSchema>;
 
@@ -126,3 +143,87 @@ export const updateInvoiceSchema = z.object({
   dueAt: dueAtSchema.optional(),
 });
 export type UpdateInvoiceBody = z.infer<typeof updateInvoiceSchema>;
+
+// ── Protected order and seller record schemas (issue 1.24) ─────────────────
+
+export const orderIdSchema = z.string().regex(/^[0-9a-f]{64}$/);
+export const accountAddressSchema = z.string().regex(/^G[A-Z2-7]{55}$/);
+export const contractIdSchema = z.string().regex(/^C[A-Z2-7]{55}$/);
+export const decimalAmountSchema = z.string().refine(isValidAmount, "amount must be a valid decimal with at most 7 decimals");
+export const txHashSchema = z.string().regex(/^[0-9a-f]{64}$/);
+
+const ledgerSecondSchema = z.number().int().nonnegative().nullable();
+const ledgerTimestampSchema = z.number().int().nonnegative();
+
+export const protectedOrderSchema = z
+  .object({
+    orderId: orderIdSchema,
+    contractId: contractIdSchema,
+    linkId: z.string().nullable(),
+    seller: accountAddressSchema,
+    buyer: accountAddressSchema,
+    asset: z.object({ code: z.string().min(1), issuer: z.string().nullable() }).strict(),
+    amount: decimalAmountSchema,
+    remaining: decimalAmountSchema,
+    refundedTotal: decimalAmountSchema,
+    releasedAmount: decimalAmountSchema,
+    reclaimedAmount: decimalAmountSchema,
+    state: z.enum(PROTECTED_ORDER_STATES),
+    paidAt: ledgerTimestampSchema,
+    acceptDeadline: ledgerTimestampSchema,
+    releaseSecs: ledgerSecondSchema,
+    acceptedAt: ledgerSecondSchema,
+    releaseAt: ledgerSecondSchema,
+    closedAt: ledgerSecondSchema,
+    lastEventId: z.string().nullable(),
+    createdAt: z.number().int(),
+    updatedAt: z.number().int(),
+  })
+  .strict();
+export type ProtectedOrderWire = z.infer<typeof protectedOrderSchema>;
+
+const sellerRecordSourceSchema = z.union([
+  z
+    .object({
+      orderId: orderIdSchema,
+      eventId: z.string().min(1),
+      txHash: txHashSchema,
+      ledger: ledgerTimestampSchema,
+      closedAt: ledgerTimestampSchema,
+    })
+    .strict(),
+  z
+    .object({
+      orderId: orderIdSchema,
+      eventId: z.null(),
+      txHash: z.null(),
+      reason: z.literal("recovered_after_gap"),
+    })
+    .strict(),
+]);
+
+const sellerRecordCountSchema = z
+  .object({
+    count: z.number().int().nonnegative(),
+    sources: z.array(sellerRecordSourceSchema),
+  })
+  .strict();
+
+export const sellerRecordSchema = z
+  .object({
+    seller: accountAddressSchema,
+    contractIds: z.array(contractIdSchema),
+    paid: sellerRecordCountSchema,
+    accepted: sellerRecordCountSchema,
+    released: sellerRecordCountSchema,
+    refunded: sellerRecordCountSchema,
+    refundedInFull: sellerRecordCountSchema,
+    reclaimed: sellerRecordCountSchema,
+    open: z.number().int().nonnegative(),
+    firstAt: z.number().int().nullable(),
+    lastAt: z.number().int().nullable(),
+    complete: z.boolean(),
+    gaps: z.array(z.object({ fromLedger: z.number().int().nonnegative(), toLedger: z.number().int().nonnegative() }).strict()),
+  })
+  .strict();
+export type SellerRecordWire = z.infer<typeof sellerRecordSchema>;
