@@ -18,6 +18,12 @@ export interface LinkWithRequest {
   request: PaymentRequest;
   /** Paying in any asset (issue 8.30). Optional so older API responses still parse. */
   pay?: { pathPayments: boolean; maxSlippageBps: number };
+  /** Protected-payment metadata and seller record counts (issues 4.75 / 4.81). */
+  protection?: {
+    enabled?: boolean;
+    sellerRecord?: { paid: number; refunded: number; reclaimed: number } | null;
+  } | null;
+  sellerRecord?: { paid: number; refunded: number; reclaimed: number } | null;
 }
 
 /** A link row from `GET /links`; paid rows carry refund totals when refunds are on. */
