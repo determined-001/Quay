@@ -42,6 +42,9 @@
 #   NEXT_PUBLIC_REFUNDS_ENABLED=false    refunds stay off until issue 5.46
 #                                        passes on testnet; the dashboard
 #                                        hides the refund UI
+#   NEXT_PUBLIC_PROTECTED_PAYMENTS_ENABLED=false
+#                                        protected payments stay off until go-live
+#                                        gates in docs/RUNBOOK.md pass
 #
 # Before the first real payment, run the preflight — it checks the things a
 # boot guard cannot see (does the seller account exist, is it funded, does it
@@ -124,6 +127,32 @@ services:
       # early: a refund is a real payment out of the seller's wallet.
       - key: REFUNDS_ENABLED
         value: "0"
+
+      # Protected payments stay OFF on mainnet until 9.24 deploys the capped
+      # contract, 8.36 picks the RPC provider, preflight:mainnet passes (8.37),
+      # and all gates in docs/RUNBOOK.md pass.
+      - key: PROTECTED_PAYMENTS_ENABLED
+        value: "false"
+      # Uncomment only after 9.24 has deployed the 50 USDC-capped mainnet
+      # contract, 8.36 has chosen the provider, and `pnpm preflight:mainnet`
+      # passes (8.37). SOROBAN_RPC_URL is sync: false because a provider key may
+      # be part of the URL.
+      # - key: SOROBAN_RPC_URL
+      #   sync: false
+      # - key: PROTECT_CONTRACT_ID
+      #   value: C...
+      # - key: PROTECT_START_LEDGER
+      #   value: "0"
+      # Optional archive RPC for backfill after long watcher downtime (2.21).
+      # - key: SOROBAN_RPC_ARCHIVE_URL
+      #   sync: false
+      # Optional tuning vars (defaults from env.ts apply when unset):
+      # - key: PROTECT_POLL_MS
+      #   value: "15000"
+      # - key: PROTECT_PREPARE_MAX_PER_LINK
+      #   value: "10"
+      # - key: PROTECT_ACCEPT_WARNING_SECS
+      #   value: "21600"
 
       # Cash-out to fiat. Uncomment ALL FOUR together, set OFFRAMP=anchor
       # above, set NEXT_PUBLIC_OFFRAMP_MODE=anchor on the web deployment, and

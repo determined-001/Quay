@@ -1,9 +1,17 @@
 export type QuayEventType = "quay:paid" | "quay:closed" | "quay:error";
 
+export interface QuayProtectionEventData {
+  state: string;
+  orderId: string;
+  acceptDeadline: number;
+}
+
 export interface QuayEventData {
   type: QuayEventType;
   linkId?: string;
   link?: Record<string, unknown>;
+  /** Present on `quay:paid` when the link is a protected payment held by the contract. */
+  protection?: QuayProtectionEventData;
   error?: string;
 }
 
