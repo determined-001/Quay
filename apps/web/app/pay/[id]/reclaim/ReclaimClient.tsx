@@ -26,7 +26,8 @@ export interface ReclaimClientProps {
   buyerMissingTrustline?: boolean;
   /** True when the 4.79 prepare check reported the connected signer is not the paying wallet. */
   differentWallet?: boolean;
-  onReclaim?: () => Promise<void> | void;
+  /** Resolve `false` when nothing was sent (the wallet request was refused), so the buyer can retry. */
+  onReclaim?: () => Promise<boolean | void> | boolean | void;
 }
 
 function toMs(ts: number): number {
@@ -69,9 +70,9 @@ export function ReclaimClient({
     if (!onReclaim || submitted) return;
     setSubmitted(true);
     try {
-      await onReclaim();
+      if ((await onReclaim()) === false) setSubmitted(false);
     } catch {
-      // Keep button hidden once a signed tx may have been posted; caller handles error banner.
+      // Keep the button hidden: a signed tx may have been posted. The caller shows the error.
     }
   }
 
