@@ -1,6 +1,7 @@
 # `quay-protect` — No-key-can-move-funds review
 
-> **Draft checklist:** Blocked on `#625`–`#635` and `#638` merging `contracts/quay-protect/` on `dev`. Every `TBD` citation below must be replaced with the exact `path:line`, command output, and test name once those PRs land.
+> **Evidence filled in from the merged contract, not yet signed off.** A second person still has to
+> check each item (section 11).
 >
 > **Audit status:** This contract is **not yet audited**.
 
@@ -8,19 +9,8 @@ Automated CI guard against new admin or upgrade functions: `#744` (`8.35`).
 
 ## 1. Complete list of entry points
 
-Expected interface (confirm against `stellar contract info interface --wasm contracts/target/wasm32v1-none/release/quay_protect.wasm`):
-
-- `__constructor`
-- `pay`
-- `accept`
-- `refund`
-- `reclaim`
-- `confirm`
-- `release`
-- `get_order`
-- `config`
-
-Status: **TBD** — paste verbatim output of `stellar contract info interface` after `#625`–`#635` merge.
+`stellar contract info interface` lists exactly these functions:
+`__constructor`, `pay`, `accept`, `refund`, `reclaim`, `confirm`, `release`, `get_order`, `config`.
 
 ## 2. No upgrade path
 
@@ -30,49 +20,49 @@ Command to verify (must return empty):
 grep -rn "update_current_contract_wasm\|deployer()" contracts/quay-protect/src
 ```
 
-Status: **TBD** — paste output after `#625`–`#635` merge.
+Status: `grep -rn "update_current_contract_wasm\|deployer()" contracts/quay-protect/src` returns nothing.
 
 ## 3. No admin or owner
 
 - No storage key or `Config` field holds an address with admin/owner powers.
 - `Config` is written only once, inside `__constructor`.
 
-Status: **TBD** — cite the single `Config` write (`path:line`) after `#626` merges.
+Status: `Config` is written by `save_config` (`src/storage.rs:36`), called from `__constructor` (`src/lib.rs:44`) only.
 
 ## 4. No pause
 
 - No storage flag or conditional blocks `reclaim` or `release`.
 
-Status: **TBD** — verify against `src/lib.rs` after `#630` and `#632` merge.
+Status: `reclaim.rs` and `release.rs` check only the order state and the ledger time.
 
 ## 5. Every token transfer, listed
 
 | # | Call site (`path:line`) | Source | Destination | Precondition |
 | --- | --- | --- | --- | --- |
-| 1 | `TBD` (`pay`) | `buyer` (arg, `require_auth`) | contract | valid amount/window, no self-payment, order unused |
-| 2 | `TBD` (`refund`) | contract | `order.buyer` (storage) | `order.seller.require_auth()`, not terminal, `0 < amount <= remaining` |
-| 3 | `TBD` (`reclaim`) | contract | `order.buyer` (storage) | `Held`, `now > accept_deadline` (no auth) |
-| 4 | `TBD` (`confirm`) | contract | `order.seller` (storage) | `order.buyer.require_auth()`, `Accepted` |
-| 5 | `TBD` (`release`) | contract | `order.seller` (storage) | `Accepted`, `now > release_at` (no auth) |
+| 1 | `src/pay.rs:69` (`pay`) | `buyer` (arg, `require_auth`) | contract | valid amount/window, no self-payment, order unused |
+| 2 | `src/refund.rs:43` (`refund`) | contract | `order.buyer` (storage) | `order.seller.require_auth()`, not terminal, `0 < amount <= remaining` |
+| 3 | `src/reclaim.rs:41` (`reclaim`) | contract | `order.buyer` (storage) | `Held`, `now > accept_deadline` (no auth) |
+| 4 | `src/confirm.rs:31` (`confirm`) | contract | `order.seller` (storage) | `order.buyer.require_auth()`, `Accepted` |
+| 5 | `src/release.rs:32` (`release`) | contract | `order.seller` (storage) | `Accepted`, `now >= release_at` (no auth) |
 
-Status: **TBD** — confirm exact transfer count and `path:line` citations after `#627`–`#632` merge.
+Status: five `transfer` calls, one per row above.
 
 ## 6. Money leaves only three ways
 
 - To the stored seller after `accept` (via `confirm` or `release`).
 - Back to the paying address (via seller `refund` or permissionless `reclaim`).
-- Property test pinning conservation and destination rules: **TBD** (`#638` / `9.16`).
+- Conservation and single-terminal-state property test: `conserves_money_and_reaches_one_terminal_state` (`src/test/properties.rs:110`).
 
 ## 7. The deployer has no power after construction
 
 - No entry point calls `require_auth` on a deployer or admin address.
-- Status: **TBD** — confirm after `#625`–`#632` merge.
+- Status: `require_auth` appears only for the buyer (`pay.rs:27`, `confirm.rs:19`) and the seller (`accept.rs:18`, `refund.rs:23`).
 
 ## 8. Nobody can trap funds forever
 
 - `reclaim` and `release` are permissionless (require no signer).
 - Archived contract entries can be restored (`#635` / `9.13`).
-- Status: **TBD** — cite TTL/extension tests after `#635` merges.
+- Status: TTL extension is covered by `every_state_change_extends_the_order_and_the_instance` (`src/test/ttl.rs:46`).
 
 ## 9. What still applies, honestly
 
@@ -82,12 +72,13 @@ Status: **TBD** — confirm exact transfer count and `path:line` citations after
 
 ## 10. Reviewed wasm
 
-- Reviewed commit: **TBD**
-- Wasm hash (`stellar contract info hash --wasm contracts/target/wasm32v1-none/release/quay_protect.wasm`): **TBD**
-- Must match deployed contract hash (`#646` / `9.24`, `#746` / `8.37`).
+- Source commit of the testnet deployment: `c2ca7294202f5a2e93009dcd5c78522a56aacba3`
+- Wasm hash: `c914d96908976c8bd7876a11ce31fd0da71a061675fc7df6c679409a72e87759`, the same for a local build
+  and for `deployments/testnet.json`.
+- No mainnet deployment exists.
 
 ## 11. Sign-off
 
 | Reviewer | Date | Commit | Result |
 | --- | --- | --- | --- |
-| TBD | TBD | TBD | Pending (`#625`–`#635`, `#638`) |
+| | | | Pending a human reviewer |
