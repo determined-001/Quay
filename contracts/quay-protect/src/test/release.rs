@@ -1,5 +1,9 @@
-use super::*;
 use soroban_sdk::testutils::{Address as _, Ledger as _};
+use soroban_sdk::{token, Address, BytesN, Env};
+
+use crate::errors::Error;
+use crate::types::{Order, OrderState};
+use crate::{QuayProtect, QuayProtectClient};
 
 const RELEASE_AT: u64 = 1_000;
 
@@ -8,23 +12,21 @@ fn setup(
     remaining: i128,
 ) -> (Env, QuayProtectClient<'static>, Address, Address) {
     let env = Env::default();
-    let contract = env.register(QuayProtect, ());
     let token = env
         .register_stellar_asset_contract_v2(Address::generate(&env))
         .address();
+    let contract = env.register(
+        QuayProtect,
+        (token.clone(), 1_000i128, 60u64, 86_400u64, 60u64, 86_400u64),
+    );
     let seller = Address::generate(&env);
     env.mock_all_auths();
     token::StellarAssetClient::new(&env, &token).mint(&contract, &remaining);
     env.set_auths(&[]);
     env.as_contract(&contract, || {
-        env.storage().instance().set(
-            &DataKey::Config,
-            &Config {
-                token: token.clone(),
-            },
-        );
-        env.storage().persistent().set(
-            &DataKey::Order(id(&env)),
+        crate::storage::save_order(
+            &env,
+            &id(&env),
             &Order {
                 buyer: Address::generate(&env),
                 seller: seller.clone(),
