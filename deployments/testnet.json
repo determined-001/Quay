@@ -1,0 +1,25 @@
+{
+  "network": "testnet",
+  "contractId": "CCJ7XUJWIJT6EV4OI67PFJKDIENBJB4WN3QVEHIHKRZQTWWOFACORFYF",
+  "wasmHash": "c914d96908976c8bd7876a11ce31fd0da71a061675fc7df6c679409a72e87759",
+  "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+  "config": {
+    "max_amount": "10000000000",
+    "min_accept_secs": 60,
+    "max_accept_secs": 604800,
+    "min_release_secs": 60,
+    "max_release_secs": 1209600
+  },
+  "gitCommit": "c2ca7294202f5a2e93009dcd5c78522a56aacba3",
+  "deployedAt": "2026-12-23T15:28:18.454Z",
+  "proof": {
+    "deployTx": "a8d7553a3d65858db89fd93f1dbf4b656db6a9cc9e7300805a02a730a4803395",
+    "pay": null,
+    "accept": null,
+    "refund": null,
+    "reclaim": null,
+    "confirm": null,
+    "release": null
+  },
+  "previous": []
+}
