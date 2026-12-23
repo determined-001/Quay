@@ -3,7 +3,10 @@ export * from "./domain/money";
 export * from "./domain/status";
 export * from "./domain/payment-link";
 export * from "./domain/refund";
+export * from "./domain/seller-record";
+export * from "./domain/protected-order";
 export * from "./domain/invoice";
+export * from "./domain/order-id";
 
 // SEP-7
 export * from "./sep7/build-uri";
@@ -22,3 +25,6 @@ export * from "./kyc/select";
 
 // Validation schemas
 export * from "./schemas";
+export * from "./domain/protect-event";
+export * from "./domain/protected-refund";
+export * from "./domain/protected-deadlines";

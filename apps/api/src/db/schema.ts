@@ -324,6 +324,14 @@ export const watcherCursors = sqliteTable("watcher_cursors", {
   updatedAt: integer("updated_at").notNull(),
 });
 
+export const contractEventCursors = sqliteTable("contract_event_cursors", {
+  contractId: text("contract_id").primaryKey(),
+  cursor: text("cursor").notNull(),
+  lastLedger: integer("last_ledger").notNull(),
+  lastLedgerClosedAt: integer("last_ledger_closed_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
 // Dedup ledger for the watcher (issue 4.11). Keyed on (tx_hash, operation_id)
 // — not tx_hash alone: a Stellar transaction can carry up to 100 operations,
 // and a payment is one operation, not the whole transaction. `operation_id` is

@@ -29,7 +29,7 @@ const BASE_HEADERS = [
 
 const nextConfig = {
   // Internal packages export TS source; Next compiles them.
-  transpilePackages: ["@checkout/core"],
+  transpilePackages: ["@checkout/core", "@checkout/stellar"],
 
   async headers() {
     return [

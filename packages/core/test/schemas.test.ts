@@ -9,7 +9,18 @@ import {
   cashOutQuoteQuerySchema,
   currencyCodeSchema,
   transferSentSchema,
+  orderIdSchema,
+  accountAddressSchema,
+  contractIdSchema,
+  decimalAmountSchema,
+  txHashSchema,
+  protectedOrderSchema,
+  sellerRecordSchema,
+  type ProtectedOrderWire,
+  type SellerRecordWire,
 } from "../src/schemas";
+import type { SellerRecord } from "../src/domain/seller-record";
+import type { ProtectedOrder } from "../src/domain/protected-order";
 
 // ── assetCodeSchema ──────────────────────────────────────────────────────────
 
@@ -249,3 +260,172 @@ describe("cashOutQuoteQuerySchema", () => {
     expect(cashOutQuoteQuerySchema.safeParse({ targetCurrency: "123" }).success).toBe(false);
   });
 });
+
+// ── Protected order and seller record schemas (issue 1.24) ────────────────
+
+const VALID_ORDER_ID = "a".repeat(64);
+const VALID_CONTRACT_ID = "C" + "A".repeat(55);
+const VALID_SELLER = "G" + "A".repeat(55);
+const VALID_BUYER = "G" + "B".repeat(55);
+
+describe("orderIdSchema", () => {
+  it("accepts 64 lowercase hex chars", () => {
+    expect(orderIdSchema.safeParse(VALID_ORDER_ID).success).toBe(true);
+  });
+
+  it("rejects uppercase and wrong lengths", () => {
+    expect(orderIdSchema.safeParse("A".repeat(64)).success).toBe(false);
+    expect(orderIdSchema.safeParse("a".repeat(63)).success).toBe(false);
+    expect(orderIdSchema.safeParse("a".repeat(65)).success).toBe(false);
+    expect(orderIdSchema.safeParse("g".repeat(64)).success).toBe(false);
+    expect(orderIdSchema.safeParse("").success).toBe(false);
+  });
+});
+
+describe("accountAddressSchema", () => {
+  it("accepts a G-address of 56 chars", () => {
+    expect(accountAddressSchema.safeParse(VALID_SELLER).success).toBe(true);
+  });
+
+  it("rejects other prefixes and lengths", () => {
+    expect(accountAddressSchema.safeParse("C" + "A".repeat(55)).success).toBe(false);
+    expect(accountAddressSchema.safeParse("G" + "A".repeat(54)).success).toBe(false);
+    expect(accountAddressSchema.safeParse("G" + "A".repeat(56)).success).toBe(false);
+    expect(accountAddressSchema.safeParse("").success).toBe(false);
+  });
+});
+
+describe("contractIdSchema", () => {
+  it("accepts a C-address of 56 chars", () => {
+    expect(contractIdSchema.safeParse(VALID_CONTRACT_ID).success).toBe(true);
+  });
+
+  it("rejects other prefixes and lengths", () => {
+    expect(contractIdSchema.safeParse(VALID_SELLER).success).toBe(false);
+    expect(contractIdSchema.safeParse("C" + "A".repeat(54)).success).toBe(false);
+    expect(contractIdSchema.safeParse("").success).toBe(false);
+  });
+});
+
+describe("decimalAmountSchema", () => {
+  it("accepts decimal strings up to 7 places and rejects the rest", () => {
+    for (const amount of ["1", "12.3456789", "0.5", "100"]) {
+      expect(decimalAmountSchema.safeParse(amount).success).toBe(true);
+    }
+    for (const amount of ["1.12345678", "abc", "", "1.", ".5", "-1", 12.34, null]) {
+      expect(decimalAmountSchema.safeParse(amount).success).toBe(false);
+    }
+  });
+});
+
+describe("txHashSchema", () => {
+  it("accepts 64 lowercase hex chars", () => {
+    expect(txHashSchema.safeParse("b".repeat(64)).success).toBe(true);
+  });
+
+  it("rejects uppercase, non-hex and wrong lengths", () => {
+    expect(txHashSchema.safeParse("B".repeat(64)).success).toBe(false);
+    expect(txHashSchema.safeParse("g".repeat(64)).success).toBe(false);
+    expect(txHashSchema.safeParse("b".repeat(63)).success).toBe(false);
+    expect(txHashSchema.safeParse("").success).toBe(false);
+  });
+});
+
+const validProtectedOrder = {
+  orderId: VALID_ORDER_ID,
+  contractId: VALID_CONTRACT_ID,
+  linkId: "lnk_123",
+  seller: VALID_SELLER,
+  buyer: VALID_BUYER,
+  asset: { code: "USDC", issuer: "G" + "I".repeat(55) },
+  amount: "10",
+  remaining: "10",
+  refundedTotal: "0",
+  releasedAmount: "0",
+  reclaimedAmount: "0",
+  state: "held",
+  paidAt: 1700000000,
+  acceptDeadline: 1700003600,
+  releaseSecs: null,
+  acceptedAt: null,
+  releaseAt: null,
+  closedAt: null,
+  lastEventId: null,
+  createdAt: 1700000000000,
+  updatedAt: 1700000000000,
+};
+
+describe("protectedOrderSchema", () => {
+  it("round trips a valid order through JSON", () => {
+    const parsed = protectedOrderSchema.parse(JSON.parse(JSON.stringify(validProtectedOrder)));
+    expect(parsed).toEqual(validProtectedOrder);
+  });
+
+  it("rejects an unknown state, an amount as a number and an extra key", () => {
+    expect(protectedOrderSchema.safeParse({ ...validProtectedOrder, state: "unknown" }).success).toBe(false);
+    expect(protectedOrderSchema.safeParse({ ...validProtectedOrder, amount: 10 }).success).toBe(false);
+    expect(protectedOrderSchema.safeParse({ ...validProtectedOrder, extra: true }).success).toBe(false);
+  });
+
+  it("rejects a G-address where a contract id belongs and an uppercase order id", () => {
+    expect(protectedOrderSchema.safeParse({ ...validProtectedOrder, contractId: VALID_SELLER }).success).toBe(false);
+    expect(protectedOrderSchema.safeParse({ ...validProtectedOrder, orderId: "A".repeat(64) }).success).toBe(false);
+  });
+
+  it("accepts a null linkId and a null lastEventId", () => {
+    const order = { ...validProtectedOrder, linkId: null, lastEventId: null };
+    expect(protectedOrderSchema.safeParse(order).success).toBe(true);
+  });
+});
+
+const validSellerRecord = {
+  seller: VALID_SELLER,
+  contractIds: [VALID_CONTRACT_ID],
+  paid: {
+    count: 5,
+    sources: [
+      { orderId: VALID_ORDER_ID, eventId: "b".repeat(64), txHash: "c".repeat(64), ledger: 123, closedAt: 1700000000 },
+    ],
+  },
+  accepted: { count: 0, sources: [] },
+  released: { count: 0, sources: [] },
+  refunded: { count: 0, sources: [] },
+  refundedInFull: { count: 0, sources: [] },
+  reclaimed: { count: 0, sources: [] },
+  open: 5,
+  firstAt: 1700000000,
+  lastAt: 1700000000,
+  complete: true,
+  gaps: [],
+};
+
+describe("sellerRecordSchema", () => {
+  it("round trips a valid record through JSON", () => {
+    const parsed = sellerRecordSchema.parse(JSON.parse(JSON.stringify(validSellerRecord)));
+    expect(parsed).toEqual(validSellerRecord);
+  });
+
+  it("rejects an extra key, a negative count and an invalid seller address", () => {
+    expect(sellerRecordSchema.safeParse({ ...validSellerRecord, extra: 1 }).success).toBe(false);
+    expect(sellerRecordSchema.safeParse({ ...validSellerRecord, open: -1 }).success).toBe(false);
+    expect(sellerRecordSchema.safeParse({ ...validSellerRecord, seller: "not-an-address" }).success).toBe(false);
+  });
+
+  it("rejects sources with an invalid orderId or txHash", () => {
+    const badSource = {
+      ...validSellerRecord,
+      paid: {
+        count: 1,
+        sources: [{ orderId: "short", eventId: "b".repeat(64), txHash: "c".repeat(64), ledger: 1, closedAt: 1700000000 }],
+      },
+    };
+    expect(sellerRecordSchema.safeParse(badSource).success).toBe(false);
+  });
+});
+
+// Compile-time type equality between the zod inferred types and the domain
+// types this schema is meant to mirror (issue 1.24). Adding a field to one
+// and not the other must fail typecheck.
+type Equals<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+const _protectedOrderTypeCheck: Equals<ProtectedOrderWire, ProtectedOrder> = true;
+const _sellerRecordTypeCheck: Equals<SellerRecordWire, SellerRecord> = true;
