@@ -31,7 +31,9 @@
     "demo:seed": "pnpm --filter @checkout/api exec tsx scripts/demo-seed.ts",
     "demo:reset": "pnpm --filter @checkout/api exec tsx scripts/demo-reset.ts",
     "kyc:rotate-key": "pnpm --filter @checkout/api exec tsx scripts/rotate-kyc-key.ts",
-    "test:coverage": "turbo run test:coverage"
+    "test:coverage": "turbo run test:coverage",
+    "contracts:build": "cd contracts && stellar contract build",
+    "contracts:test": "cd contracts && cargo test"
   },
   "dependencies": {
     "@libsql/client": "0.17.4"
