@@ -603,3 +603,19 @@ p { text-wrap: pretty; }
   margin-top: 12px;
   font-size: 13px;
 }
+
+/* Seller record (protected payments). Layout only: colours come from the classes it reuses. */
+.seller-record { margin-top: 20px; text-align: left; }
+.seller-record--compact { margin-top: 12px; }
+.seller-record__title { margin: 0 0 8px; font-weight: 600; }
+.seller-record ul { list-style: none; margin: 0; padding: 0; }
+.seller-record li .receipt-row { font-variant-numeric: tabular-nums; }
+.seller-record--compact li .receipt-row { padding: 4px 0; }
+.seller-record__note { margin: 8px 0 0; font-size: 12px; text-wrap: pretty; }
+.seller-record__heading { margin: 0 0 8px; font-size: 20px; letter-spacing: -0.02em; font-weight: 600; }
+.seller-record__address { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
+.seller-record__actions { display: flex; align-items: center; gap: 12px; margin: 10px 0 0; }
+.seller-record__section { margin-top: 12px; border-top: 1px solid var(--hairline); padding-top: 12px; }
+.seller-record__section summary { cursor: pointer; font-weight: 600; }
+.seller-record__section ul { list-style: none; margin: 8px 0; padding: 0; }
+.seller-record__snippet { margin: 0 0 8px; padding: 10px; border: 1px solid var(--hairline); border-radius: 8px; font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }

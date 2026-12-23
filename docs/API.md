@@ -121,6 +121,8 @@ Rate limit buckets are keyed by client IP (respecting `trustProxyHops`), or by t
   IP for `POST /anchor-callbacks/*`.
 - **Receipt limiter**: `Math.floor(RATE_LIMIT_MAX / 2)` (default 60 req / 60s) for `/r/*`.
 - **Privacy export limiter**: 5 requests per seller per hour for `/seller/profile/export`.
+- **Seller record limiter**: `RATE_LIMIT_MAX` per window per client IP for `/sellers/*`.
+- **Protected prepare limiter** (not mounted yet): `PROTECT_PREPARE_MAX_PER_LINK` (default 30) per window per payment link.
 
 Every rate-limited route attaches standard headers on every response:
 - `x-ratelimit-limit` — maximum number of allowed requests in the current window.
@@ -1505,6 +1507,58 @@ that font does not cover may not be drawn. The route takes the strict rate limit
 | `501` | `invoices_disabled` | `INVOICES_ENABLED` is off | Do not retry |
 
 ---
+
+## `GET /sellers/:address/record`
+
+Public, any origin, and only when `PROTECTED_PAYMENTS_ENABLED` is on. Counts of
+the seller's protected orders on the configured contract, each backed by
+transactions: `counts` (`paid`, `accepted`, `refunded`, `reclaimed`,
+`released`), `firstSeenAt`, `lastSeenAt`, the latest 10 per kind under `recent`,
+`audited: false`, and `method`, which says what is counted. A bad address is
+`400 invalid_address`; an unknown seller gets zeros.
+
+`GET /sellers/:address/record/:kind?before=<eventId>&limit=50` pages through
+every transaction behind one count, newest first (`limit` at most 100).
+
+Per-IP rate limit in its own bucket; responses are cacheable for 15 seconds.
+
+## Protected-order webhooks
+
+Sent only when `PROTECTED_PAYMENTS_ENABLED` is on, and only for orders that
+match one of the seller's links.
+
+| Event | When |
+| --- | --- |
+| `order.held` | The buyer's payment is held by the contract. `duplicate: true` marks a second payment of the same link, which the seller should refund |
+| `order.accepted` | The seller accepted |
+| `order.refunded` | Each refund, partial or full. `refundAmount` is that refund |
+| `order.reclaimed` | The buyer took the money back after the accept deadline |
+| `order.released` | The money reached the seller. `releasedBy` is `buyer` or `window` |
+| `order.accept_deadline_near` | A held order is close to its accept deadline (`PROTECT_ACCEPT_WARNING_SECS`, at most half the window). `secondsLeft` says how long is left |
+
+```json
+{
+  "event": "order.refunded",
+  "data": {
+    "linkId": "lnk_...",
+    "reference": "pl_...",
+    "orderId": "64 hex characters",
+    "contractId": "C...",
+    "state": "accepted",
+    "amount": "10",
+    "remaining": "8",
+    "asset": { "code": "USDC", "issuer": "G..." },
+    "buyer": "G...",
+    "txHash": "...",
+    "ledgerClosedAt": "2026-12-23T12:00:00.000Z",
+    "acceptDeadline": "2026-12-23T13:00:00.000Z",
+    "releaseAt": "2026-12-24T12:00:00.000Z",
+    "refundAmount": "2"
+  },
+  "id": "lnk_...",
+  "sentAt": "2026-12-23T12:00:05.000Z"
+}
+```
 
 ## Cash-out (off-ramp) flow
 
