@@ -26,3 +26,15 @@ Numeric error codes are permanent ABI values exposed in the contract interface a
 | 14 | `RefundExceedsRemaining` | `refund` amount exceeds the order's remaining balance. | Enter a refund amount up to what remains in the order. |
 | 15 | `SelfPayment` | `pay` has `buyer == seller`, or either equals the contract address. | Pay from a different wallet than the seller's address. |
 | 16 | `Overflow` | Checked arithmetic overflows on an amount or timestamp. | This payment could not be prepared; contact the operator if it persists. |
+
+## If an order entry is archived
+
+Every state change extends the order and the contract to the longest lifetime the network allows. An order left untouched for longer than that is archived, not deleted: the money is still held by the contract and nothing is lost.
+
+A normal simulated call restores an archived entry automatically (the caller pays a restore fee). To restore by hand:
+
+```bash
+stellar contract restore --id <CONTRACT_ID> --key-xdr <ORDER_KEY_XDR> --durability persistent --network testnet --source <identity>
+```
+
+See [state archival](https://developers.stellar.org/docs/learn/fundamentals/contract-development/storage/state-archival) and [restoring data](https://developers.stellar.org/docs/build/guides/archival/restore-data).
