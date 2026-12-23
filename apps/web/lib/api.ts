@@ -840,6 +840,8 @@ export interface PublicSellerRecord {
 export const api = {
   prepareAccept: (id: string, orderId: string) =>
     http<ProtectedPrepared>(`/links/${id}/protected/accept`, { method: "POST", body: JSON.stringify({ orderId }) }),
+  prepareProtectedRefund: (id: string, orderId: string, amount: string) =>
+    http<ProtectedPrepared>(`/links/${id}/protected/refund`, { method: "POST", body: JSON.stringify({ orderId, amount }) }),
   submitProtected: (id: string, preparedId: string, signedXdr: string) =>
     http<{ txHash: string; status: "pending" }>(`/links/${id}/protected/submit`, {
       method: "POST",

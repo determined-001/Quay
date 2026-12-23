@@ -18,6 +18,10 @@ export interface RefundableLink {
  * confirmed and pending refunds are subtracted in stroops.
  */
 export function hasRefundableAmount(link: RefundableLink, summary?: LinkRefundSummary | null): boolean {
+  // While the contract holds the money the seller does not have it, so refunds go
+  // only through the contract (ProtectedRefundSheet). Once released, this applies again.
+  const held = (link as { protection?: { orders?: { state: string }[] } | null }).protection?.orders?.[0]?.state;
+  if (held === "held" || held === "accepted") return false;
   if (!PAID_STATUSES.has(link.status)) return false;
   if (!link.paidAmount) return false;
   const paid = toStroops(link.paidAmount);

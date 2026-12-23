@@ -30,6 +30,7 @@ export interface RowActions {
   onRefund?: (id: string) => void;
   /** Set only when protected payments are on. */
   onAccept?: (id: string) => void;
+  onProtectedRefund?: (id: string, orderId: string) => void;
   cashOutBlocked: boolean;
   anchorAuth: AnchorAuthView | null;
   now: number;
@@ -98,7 +99,7 @@ export function RefundBadge({ summary }: { summary?: LinkRefundSummary | null })
 }
 
 export function PaymentRow({ link, actions }: { link: PaymentLinkWithRefunds; actions: RowActions }) {
-  const { copied, onCopy, onCashOut, onPendingTransfer, onRefund, onAccept, cashOutBlocked, anchorAuth, now } = actions;
+  const { copied, onCopy, onCashOut, onPendingTransfer, onRefund, onAccept, onProtectedRefund, cashOutBlocked, anchorAuth, now } = actions;
   const reconnect = shouldShowReconnectHint(link, anchorAuth, {
     offrampEnabled: OFFRAMP_ENABLED,
     isMock: OFFRAMP_IS_MOCK,
@@ -108,6 +109,12 @@ export function PaymentRow({ link, actions }: { link: PaymentLinkWithRefunds; ac
   const held = onAccept ? protectionOf(link)?.orders[0] : undefined;
   const awaitingAccept = held?.state === "held";
   const acceptOpen = awaitingAccept && serverNow() <= held.acceptDeadline;
+  // Every order with money still in the contract, duplicates included.
+  const refundable = onProtectedRefund
+    ? (protectionOf(link)?.orders ?? []).filter(
+        (o) => (o.state === "held" || o.state === "accepted") && Number(o.remaining) > 0,
+      )
+    : [];
   const resumable =
     OFFRAMP_ENABLED && !OFFRAMP_IS_MOCK && link.status === "offramp_pending" && link.offrampStatus === "awaiting_transfer";
 
@@ -151,6 +158,17 @@ export function PaymentRow({ link, actions }: { link: PaymentLinkWithRefunds; ac
           </button>
         )}
         {awaitingAccept && !acceptOpen && <span className="prow__note">Accept window closed</span>}
+        {refundable.map((o) => (
+          <button
+            key={o.orderId}
+            type="button"
+            className="chip"
+            onClick={() => onProtectedRefund?.(link.id, o.orderId)}
+            aria-label={`Refund ${o.remaining} USDC held for ${link.title}`}
+          >
+            Refund
+          </button>
+        ))}
         {canRefund && (
           <button
             type="button"
