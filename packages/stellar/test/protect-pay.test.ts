@@ -6,7 +6,8 @@ import {
   Networks,
   Operation,
   StrKey,
-  type Transaction,
+  Transaction,
+  TransactionBuilder,
   xdr,
 } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
@@ -72,7 +73,11 @@ describe("prepareProtectedPay", () => {
   it("returns an unsigned call with the deadline as maxTime", async () => {
     const prepared = await prepareProtectedPay(deps(), input);
     expect(prepared).toMatchObject({ fn: "pay", maxTime: input.maxTime, feeStroops: 100 });
-    expect(prepared.hash).toHaveLength(64);
+    const tx = TransactionBuilder.fromXDR(prepared.xdr, Networks.TESTNET) as Transaction;
+    expect(tx.operations).toHaveLength(1);
+    expect(tx.memo.type).toBe("none");
+    expect(tx.timeBounds).toEqual({ minTime: "0", maxTime: String(input.maxTime) });
+    expect(prepared.hash).toBe(tx.hash().toString("hex"));
   });
 
   it.each([
