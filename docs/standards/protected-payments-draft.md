@@ -62,7 +62,7 @@ This proposal specifies an immutable, admin-free Soroban escrow contract interfa
   - Transfers `order.remaining` to stored `order.seller` and transitions to `Released`.
 - `release(env, order_id: BytesN<32>) -> Result<(), Error>`
   - Auth: none (permissionless).
-  - Preconditions: state is `Accepted`, `now > release_at`.
+  - Preconditions: state is `Accepted`, `now >= release_at`.
   - Transfers `order.remaining` to stored `order.seller` and transitions to `Released`.
 
 #### Read Methods (Required)
@@ -119,7 +119,7 @@ Wallets decode the envelope, verify the single `InvokeHostFunction` targets the 
 
 ## Security Concerns
 
-- **Buyer risk after release with no arbiter:** Once funds are released (by buyer `confirm` or after `release_at`), no key can reverse the transfer. Wallets and checkouts must state plainly that there is no dispute resolution.
+- **Buyer risk after release with no arbiter:** Once funds are released (by buyer `confirm` or from `release_at`), no key can reverse the transfer. Wallets and checkouts must state plainly that there is no dispute resolution.
 - **Token issuer controls:** Freeze, authorization, and clawback flags on the underlying asset apply to the contract's balance just as they do to any account.
 - **RPC event retention:** Standard Soroban RPC nodes retain events for roughly 7 days (`getEvents` retention window). Indexers must persist their own event history and track gaps explicitly.
 
