@@ -22,3 +22,4 @@ export * from "./kyc/select";
 
 // Validation schemas
 export * from "./schemas";
+export * from "./domain/protect-transitions";
