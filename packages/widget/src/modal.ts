@@ -273,9 +273,14 @@ export function openModal(linkIdOrOpts: string | QuayOpenOptions, opts?: Partial
       return;
     }
 
-    const { type, linkId: eventLinkId, link, error } = e.data;
+    const { type, linkId: eventLinkId, link, protection, error } = e.data;
     if (type === "quay:paid") {
-      emit("quay:paid", { type: "quay:paid", linkId: eventLinkId || activeLinkId || undefined, link });
+      emit("quay:paid", {
+        type: "quay:paid",
+        linkId: eventLinkId || activeLinkId || undefined,
+        link,
+        ...(protection ? { protection } : {}),
+      });
     } else if (type === "quay:error") {
       emit("quay:error", { type: "quay:error", linkId: eventLinkId || activeLinkId || undefined, error });
     } else if (type === "quay:closed") {
