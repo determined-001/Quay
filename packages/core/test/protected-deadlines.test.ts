@@ -56,3 +56,21 @@ describe("deadline maths", () => {
     expect(() => acceptDeadlineOf(Number.MAX_SAFE_INTEGER, 1)).toThrow(RangeError);
   });
 });
+
+describe("deadlineView after acceptance", () => {
+  it("offers confirm and refund at once, and release after the lag margin", () => {
+    const before = deadlineView(accepted, { nowMs: 2_029_000 });
+    expect(before.accept.phase).toBe("closed");
+    expect(before.reclaim.phase).toBe("closed");
+    expect(before.confirm.phase).toBe("open");
+    expect(before.refund.phase).toBe("open");
+    expect(before.release).toMatchObject({ phase: "not_yet", secondsLeft: 1 });
+    expect(deadlineView(accepted, { nowMs: 2_030_000 }).release.phase).toBe("open");
+  });
+
+  it("closes everything on a finished order, and release when the time is unknown", () => {
+    const done = deadlineView({ ...accepted, state: "refunded" }, { nowMs: 0 });
+    expect(Object.values(done).map((w) => w.phase)).toEqual(Array(5).fill("closed"));
+    expect(deadlineView({ ...accepted, releaseAt: null }, { nowMs: 0 }).release.phase).toBe("closed");
+  });
+});
