@@ -1,14 +1,5 @@
 //! Token safety tests for `quay-protect` (issue 9.26 / #648).
 //!
-//! Drafted ahead of #625–#632 and #636 merging `contracts/quay-protect/`.
-//! Once the crate lands:
-//!   1. Add `#![deny(clippy::arithmetic_side_effects)]` at the crate root in
-//!      `src/lib.rs` (allow it on test modules) and replace any raw `+`/`-`/`*`
-//!      on amounts and timestamps with `checked_*` returning `Error::Overflow`.
-//!   2. Wire `mod token_safety;` into `src/test/mod.rs`.
-//!   3. Run `cd contracts && cargo test token_safety`, `cargo clippy --all-targets -- -D warnings`,
-//!      and `cargo fmt --check`.
-//!
 //! Received-amount decision (item 6):
 //!   `pay` does NOT add two extra `token.balance()` reads around the SAC
 //!   transfer, because Stellar Asset Contracts always credit the exact
@@ -29,7 +20,14 @@ const MAX_ACCEPT: u64 = 7 * 86_400;
 const MIN_RELEASE: u64 = 60;
 const MAX_RELEASE: u64 = 14 * 86_400;
 
-fn setup<'a>() -> (Env, QuayProtectClient<'a>, TokenClient<'a>, Address, Address, Address) {
+fn setup<'a>() -> (
+    Env,
+    QuayProtectClient<'a>,
+    TokenClient<'a>,
+    Address,
+    Address,
+    Address,
+) {
     let env = Env::default();
     env.mock_all_auths();
     env.ledger().set_timestamp(1_700_000_000);
@@ -46,7 +44,14 @@ fn setup<'a>() -> (Env, QuayProtectClient<'a>, TokenClient<'a>, Address, Address
 
     let contract = env.register(
         QuayProtect,
-        (&token_id, &CAP, &MIN_ACCEPT, &MAX_ACCEPT, &MIN_RELEASE, &MAX_RELEASE),
+        (
+            &token_id,
+            &CAP,
+            &MIN_ACCEPT,
+            &MAX_ACCEPT,
+            &MIN_RELEASE,
+            &MAX_RELEASE,
+        ),
     );
     let client = QuayProtectClient::new(&env, &contract);
 
@@ -105,9 +110,18 @@ fn constructor_rejects_max_amount_above_i64_max() {
     let token_id = env.register_stellar_asset_contract_v2(issuer).address();
     let too_large: i128 = (i64::MAX as i128) + 1;
 
-    let res = env.try_register(
-        QuayProtect,
-        (&token_id, &too_large, &MIN_ACCEPT, &MAX_ACCEPT, &MIN_RELEASE, &MAX_RELEASE),
-    );
+    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        env.register(
+            QuayProtect,
+            (
+                &token_id,
+                &too_large,
+                &MIN_ACCEPT,
+                &MAX_ACCEPT,
+                &MIN_RELEASE,
+                &MAX_RELEASE,
+            ),
+        );
+    }));
     assert!(res.is_err());
 }

@@ -4,7 +4,14 @@
 //! Hard rules: no admin, no owner, no upgrade, no pause, no sweep. No key can move
 //! held money anywhere else.
 #![no_std]
-#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::arithmetic_side_effects
+    )
+)]
 
 use soroban_sdk::{contract, contractimpl, panic_with_error, Address, Env};
 
