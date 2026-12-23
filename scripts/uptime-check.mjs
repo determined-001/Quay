@@ -110,6 +110,15 @@ export function buildTargets(environments) {
       env,
       check: () => checkApiHealth(`${env.apiUrl}/health`),
     });
+    // Issue 8.39: RPC reachability + protect-watcher lag. Off environments
+    // throw NotConfiguredError and record nothing, same as a missing API key.
+    targets.push({
+      id: `${prefix}protect`,
+      kind: "Protected payments (RPC + watcher)",
+      label: `${env.label} — Protected payments (RPC + watcher)`,
+      env,
+      check: () => checkProtect(env.apiUrl),
+    });
     if (env.webUrl) {
       targets.push({
         id: `${prefix}web`,
@@ -157,11 +166,20 @@ async function checkGet(url) {
  * The result is only recorded as up if the retry gets HTTP 200.
  */
 export async function checkApiHealth(url, fetchImpl = fetchWithTimeout) {
+  await fetchWithColdStartRetry(url, fetchImpl);
+}
+
+/**
+ * GET with the same cold-start retry `checkApiHealth` uses (issue 8.26).
+ * Returns the successful Response so callers that need the body (issue 8.39)
+ * share one retry path instead of a second copy that could drift.
+ */
+export async function fetchWithColdStartRetry(url, fetchImpl = fetchWithTimeout) {
   const start = Date.now();
   try {
     const res = await fetchImpl(url, { method: "GET" }, FETCH_TIMEOUT_MS);
     if (!res.ok) throw new Error(`${url} -> HTTP ${res.status}`);
-    return;
+    return res;
   } catch (err) {
     const isTimeout =
       err?.name === "AbortError" ||
@@ -180,9 +198,83 @@ export async function checkApiHealth(url, fetchImpl = fetchWithTimeout) {
     const retryElapsedMs = Date.now() - retryStart;
     if (retryRes.status === 200) {
       console.log(`[uptime] ${url} cold start resolved in ${retryElapsedMs}ms (total ${Date.now() - start}ms)`);
-      return;
+      return retryRes;
     }
     throw new Error(`${url} -> HTTP ${retryRes.status} on cold-start retry`);
+  }
+}
+
+const PROTECT_STARTUP_GRACE_MS = 5 * 60 * 1000;
+const DEFAULT_PROTECT_MAX_LAG_SECONDS = 900;
+
+function protectMaxLagSeconds(vars = process.env) {
+  const raw = vars.UPTIME_PROTECT_MAX_LAG_SECONDS;
+  if (raw === undefined || String(raw).trim() === "") return DEFAULT_PROTECT_MAX_LAG_SECONDS;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : DEFAULT_PROTECT_MAX_LAG_SECONDS;
+}
+
+function startedAtMs(value) {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+/**
+ * Protected-payments uptime target (issue 8.39): Soroban RPC reachability
+ * from GET /health (issue 4.86) plus the protect watcher's lag from GET /ready.
+ *
+ * Environments with the feature off have no `soroban` field on /health, so
+ * this throws NotConfiguredError and records nothing — the same contract as
+ * a missing API key. A lagging watcher on a just-woken free instance is
+ * catching up, not broken: lag above the limit is ignored for 5 minutes
+ * after `protectWatcherStartedAt`.
+ */
+export async function checkProtect(
+  apiUrl,
+  fetchImpl = fetchWithTimeout,
+  vars = process.env,
+  now = Date.now(),
+) {
+  const healthUrl = `${apiUrl}/health`;
+  const healthRes = await fetchWithColdStartRetry(healthUrl, fetchImpl);
+  const health = await healthRes.json();
+
+  // 4.86 adds `soroban` to /health only when protected payments are on.
+  if (!health?.soroban || typeof health.soroban !== "object") {
+    throw new NotConfiguredError(
+      `protected payments are not configured on ${apiUrl}: GET /health has no soroban report`,
+    );
+  }
+  if (health.soroban.ok !== true) {
+    const detail = health.soroban.error ? `: ${health.soroban.error}` : "";
+    throw new Error(`GET ${healthUrl} soroban RPC is not ok${detail}`);
+  }
+
+  const readyUrl = `${apiUrl}/ready`;
+  const readyRes = await fetchImpl(readyUrl, { method: "GET" }, FETCH_TIMEOUT_MS);
+  if (!readyRes.ok) throw new Error(`${readyUrl} -> HTTP ${readyRes.status}`);
+  const ready = await readyRes.json();
+  const lag = ready?.metrics?.protectWatcherLagSeconds;
+  if (typeof lag !== "number" || !Number.isFinite(lag)) {
+    throw new Error(`GET ${readyUrl} is missing metrics.protectWatcherLagSeconds`);
+  }
+
+  const maxLag = protectMaxLagSeconds(vars);
+  if (lag > maxLag) {
+    const started = startedAtMs(ready?.metrics?.protectWatcherStartedAt);
+    if (started !== null && now - started < PROTECT_STARTUP_GRACE_MS) {
+      console.log(
+        `[uptime] ${apiUrl} protect watcher lag ${lag}s is above ${maxLag}s, but protectWatcherStartedAt is within the 5-minute startup grace window (started ${ready.metrics.protectWatcherStartedAt}); treating as catching up, not broken`,
+      );
+      return;
+    }
+    throw new Error(
+      `protect watcher lag ${lag}s is above UPTIME_PROTECT_MAX_LAG_SECONDS (${maxLag})`,
+    );
   }
 }
 
