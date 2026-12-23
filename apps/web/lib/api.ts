@@ -80,6 +80,33 @@ export interface OfframpRequirements {
 }
 
 /** A webhook delivery record for timeline display. */
+/** `protection` on a link response (4.75). Times are epoch ms. */
+export interface ProtectionView {
+  contractId: string;
+  cap: string | null;
+  acceptSecs: number;
+  releaseSecs: number;
+  orders: {
+    orderId: string;
+    state: "held" | "accepted" | "refunded" | "reclaimed" | "released";
+    amount: string;
+    remaining: string;
+    /** Seller responses only: the public link never ties a wallet to a purchase. */
+    buyer?: string;
+    acceptDeadline: number;
+    releaseAt: number | null;
+    duplicate: boolean;
+  }[];
+}
+
+export interface ProtectedPrepared {
+  preparedId: string;
+  orderId: string;
+  xdr: string;
+  networkPassphrase: string;
+  expiresAt: number;
+}
+
 export interface WebhookDelivery {
   webhookId: string;
   linkId: string;
@@ -811,6 +838,14 @@ export interface PublicSellerRecord {
 }
 
 export const api = {
+  prepareAccept: (id: string, orderId: string) =>
+    http<ProtectedPrepared>(`/links/${id}/protected/accept`, { method: "POST", body: JSON.stringify({ orderId }) }),
+  submitProtected: (id: string, preparedId: string, signedXdr: string) =>
+    http<{ txHash: string; status: "pending" }>(`/links/${id}/protected/submit`, {
+      method: "POST",
+      body: JSON.stringify({ preparedId, signedXdr }),
+    }),
+
   getSellerRecord: (address: string) =>
     http<PublicSellerRecord>(`/sellers/${encodeURIComponent(address)}/record`),
 

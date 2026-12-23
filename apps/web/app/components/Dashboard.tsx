@@ -32,6 +32,9 @@ import Alerts from "./dashboard/Alerts";
 import CashOutView from "./dashboard/CashOutView";
 import { INVOICES_ENABLED, OFFRAMP_CURRENCY, OFFRAMP_ENABLED, OFFRAMP_IS_MOCK, PROTECTED_PAYMENTS_ENABLED, REFUNDS_ENABLED } from "./dashboard/config";
 import CreateLinkSheet, { type NewLink } from "./dashboard/CreateLinkSheet";
+import AcceptSheet from "./AcceptSheet";
+import { protectionOf } from "../../lib/protected-actions";
+import { protectedPaymentsEnabled } from "../../lib/protected-payments";
 import DevelopersView from "./dashboard/DevelopersView";
 import HomeView from "./dashboard/HomeView";
 import InvoiceSheet, { InvoiceSheetError } from "./dashboard/InvoiceSheet";
@@ -87,6 +90,7 @@ export default function Dashboard() {
   const [pendingTransferLinkId, setPendingTransferLinkId] = useState<string | null>(null);
   // Which link has the refund sheet open (issue 5.44).
   const [refundLinkId, setRefundLinkId] = useState<string | null>(null);
+  const [acceptLinkId, setAcceptLinkId] = useState<string | null>(null);
 
   const [view, setView] = useState<View>("home");
   // The Developers area is mounted the first time it is opened and kept after,
@@ -391,6 +395,8 @@ export default function Dashboard() {
 
   // The link the modal is operating on; null when closed.
   const cashOutLink = cashOutLinkId ? (links.find((l) => l.id === cashOutLinkId) ?? null) : null;
+  const acceptLink = acceptLinkId ? (links.find((l) => l.id === acceptLinkId) ?? null) : null;
+  const acceptProtection = acceptLink ? protectionOf(acceptLink) : null;
   const refundLink = refundLinkId ? (links.find((l) => l.id === refundLinkId) ?? null) : null;
 
   // Real anchor and not yet verified: never let the seller submit a cash-out
@@ -413,6 +419,7 @@ export default function Dashboard() {
     onCashOut: (id: string) => setCashOutLinkId(id),
     onPendingTransfer: (id: string) => setPendingTransferLinkId(id),
     onRefund: REFUNDS_ENABLED ? (id: string) => setRefundLinkId(id) : undefined,
+    onAccept: protectedPaymentsEnabled() ? (id: string) => setAcceptLinkId(id) : undefined,
     cashOutBlocked,
     anchorAuth,
     now,
@@ -548,6 +555,18 @@ export default function Dashboard() {
         )}
       </Shell>
 
+      {acceptLink && acceptProtection?.orders[0] && (
+        <AcceptSheet
+          linkId={acceptLink.id}
+          seller={acceptLink.destination}
+          amount={acceptProtection.orders[0].remaining}
+          protection={acceptProtection}
+          onClose={() => {
+            setAcceptLinkId(null);
+            void refresh();
+          }}
+        />
+      )}
       {createOpen && <CreateLinkSheet onClose={() => setCreateOpen(false)} onSubmit={createLink} />}
 
       {invoiceSheet && (

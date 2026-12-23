@@ -16,6 +16,8 @@ import {
   type PaymentFilter,
 } from "../../../lib/dashboard-metrics";
 import { hasRefundableAmount } from "../../../lib/refunds";
+import { protectionOf } from "../../../lib/protected-actions";
+import { serverNow } from "../../../lib/api";
 import { CASH_OUT_LABEL, OFFRAMP_CURRENCY, OFFRAMP_ENABLED, OFFRAMP_IS_MOCK, REFUNDS_ENABLED } from "./config";
 import { CheckIcon, CopyIcon, PlusIcon } from "./icons";
 
@@ -26,6 +28,8 @@ export interface RowActions {
   onPendingTransfer: (id: string) => void;
   /** Opens the refund sheet for a link that still has money to return. */
   onRefund?: (id: string) => void;
+  /** Set only when protected payments are on. */
+  onAccept?: (id: string) => void;
   cashOutBlocked: boolean;
   anchorAuth: AnchorAuthView | null;
   now: number;
@@ -94,13 +98,16 @@ export function RefundBadge({ summary }: { summary?: LinkRefundSummary | null })
 }
 
 export function PaymentRow({ link, actions }: { link: PaymentLinkWithRefunds; actions: RowActions }) {
-  const { copied, onCopy, onCashOut, onPendingTransfer, onRefund, cashOutBlocked, anchorAuth, now } = actions;
+  const { copied, onCopy, onCashOut, onPendingTransfer, onRefund, onAccept, cashOutBlocked, anchorAuth, now } = actions;
   const reconnect = shouldShowReconnectHint(link, anchorAuth, {
     offrampEnabled: OFFRAMP_ENABLED,
     isMock: OFFRAMP_IS_MOCK,
   });
   const canCashOut = OFFRAMP_ENABLED && (link.status === "paid" || link.status === "offramp_failed");
   const canRefund = REFUNDS_ENABLED && Boolean(onRefund) && hasRefundableAmount(link);
+  const held = onAccept ? protectionOf(link)?.orders[0] : undefined;
+  const awaitingAccept = held?.state === "held";
+  const acceptOpen = awaitingAccept && serverNow() <= held.acceptDeadline;
   const resumable =
     OFFRAMP_ENABLED && !OFFRAMP_IS_MOCK && link.status === "offramp_pending" && link.offrampStatus === "awaiting_transfer";
 
@@ -133,6 +140,17 @@ export function PaymentRow({ link, actions }: { link: PaymentLinkWithRefunds; ac
           {copied === link.id ? <CheckIcon /> : <CopyIcon />}
           {copied === link.id ? "Copied" : "Copy link"}
         </button>
+        {acceptOpen && (
+          <button
+            type="button"
+            className="chip chip--solid"
+            onClick={() => onAccept?.(link.id)}
+            aria-label={`Accept order for ${link.title}`}
+          >
+            Accept order
+          </button>
+        )}
+        {awaitingAccept && !acceptOpen && <span className="prow__note">Accept window closed</span>}
         {canRefund && (
           <button
             type="button"
