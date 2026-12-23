@@ -8,14 +8,20 @@
 // Privacy: no amounts, no buyer addresses, and no ratios, scores, or ratings
 // ever appear in `SellerRecord`.
 
-export interface SellerRecordSource {
-  orderId: string;
-  eventId: string;
-  txHash: string;
-  ledger: number;
-  /** Ledger close time, epoch ms. */
-  closedAt: number;
-}
+/**
+ * Where a count came from. An order rebuilt with `get_order` after a retention
+ * gap has no event, so it says why there is no transaction instead of guessing one.
+ */
+export type SellerRecordSource =
+  | {
+      orderId: string;
+      eventId: string;
+      txHash: string;
+      ledger: number;
+      /** Ledger close time, epoch ms. */
+      closedAt: number;
+    }
+  | { orderId: string; eventId: null; txHash: null; reason: "recovered_after_gap" };
 
 export interface SellerRecordCount {
   count: number;

@@ -63,7 +63,7 @@ describe("event provenance", () => {
   });
 
   it("makes the script exit 1 on a mismatch", async () => {
-    const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ sources: [source] })));
+    const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ paid: { count: 1, sources: [source] }, accepted: { count: 1, sources: [source] } })));
     const code = await verifySellerRecord({
       apiBase: "http://api",
       seller: CONTRACT,

@@ -1,12 +1,8 @@
+import type { SellerRecordSource } from "@checkout/core";
 import { Address, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 
 // Where each number on a seller record came from. Captured once, at ingest:
 // RPC forgets events after its retention window, so nothing re-fetches them.
-
-export type SellerRecordSource = { orderId: string; eventId: string | null } & (
-  | { txHash: string; ledger: number; closedAt: number }
-  | { txHash: null; reason: "recovered_after_gap" }
-);
 
 /** The event fields provenance needs; a decoded `ProtectEvent` satisfies it. */
 export interface ProvenanceEvent {

@@ -1,6 +1,7 @@
+import type { SellerRecord, SellerRecordSource } from "@checkout/core";
 import { rpc } from "@stellar/stellar-sdk";
 import { fileURLToPath } from "node:url";
-import { type SellerRecordSource, verifyProvenance } from "../src/event-provenance";
+import { verifyProvenance } from "../src/event-provenance";
 
 // pnpm --filter @checkout/stellar exec tsx scripts/verify-seller-record.ts <api-base> <seller>
 // PROTECT_CONTRACT_ID and SOROBAN_RPC_URL come from the environment.
@@ -17,10 +18,17 @@ export async function verifySellerRecord(options: {
   const url = `${apiBase.replace(/\/$/, "")}/sellers/${encodeURIComponent(seller)}/record`;
   const response = await fetcher(url);
   if (!response.ok) throw new Error(`GET ${url} returned ${response.status}`);
-  const record = (await response.json()) as { sources: SellerRecordSource[] };
+  const record = (await response.json()) as SellerRecord;
+  // Each count carries its own sources; one event can back more than one count.
+  const sources = new Map<string, SellerRecordSource>();
+  for (const key of ["paid", "accepted", "released", "refunded", "refundedInFull", "reclaimed"] as const) {
+    for (const source of record[key]?.sources ?? []) {
+      sources.set(source.eventId ?? source.orderId, source);
+    }
+  }
 
   let mismatches = 0;
-  for (const source of record.sources) {
+  for (const source of sources.values()) {
     if (source.txHash === null) {
       log(`${source.orderId}  transaction not available (${source.reason})`);
       continue;

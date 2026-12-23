@@ -166,15 +166,25 @@ export const protectedOrderSchema = z
   .strict();
 export type ProtectedOrderWire = z.infer<typeof protectedOrderSchema>;
 
-const sellerRecordSourceSchema = z
-  .object({
-    orderId: orderIdSchema,
-    eventId: z.string().min(1),
-    txHash: txHashSchema,
-    ledger: ledgerTimestampSchema,
-    closedAt: ledgerTimestampSchema,
-  })
-  .strict();
+const sellerRecordSourceSchema = z.union([
+  z
+    .object({
+      orderId: orderIdSchema,
+      eventId: z.string().min(1),
+      txHash: txHashSchema,
+      ledger: ledgerTimestampSchema,
+      closedAt: ledgerTimestampSchema,
+    })
+    .strict(),
+  z
+    .object({
+      orderId: orderIdSchema,
+      eventId: z.null(),
+      txHash: z.null(),
+      reason: z.literal("recovered_after_gap"),
+    })
+    .strict(),
+]);
 
 const sellerRecordCountSchema = z
   .object({
