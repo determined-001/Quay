@@ -42,6 +42,10 @@
 #   NEXT_PUBLIC_REFUNDS_ENABLED=false    refunds stay off until issue 5.46
 #                                        passes on testnet; the dashboard
 #                                        hides the refund UI
+#   NEXT_PUBLIC_PROTECTED_PAYMENTS_ENABLED=false
+#                                        protected payments stay off until all
+#                                        gates in docs/RUNBOOK.md ("Protected
+#                                        payments go-live rule") pass
 #
 # Before the first real payment, run the preflight — it checks the things a
 # boot guard cannot see (does the seller account exist, is it funded, does it
@@ -124,6 +128,15 @@ services:
       # early: a refund is a real payment out of the seller's wallet.
       - key: REFUNDS_ENABLED
         value: "0"
+
+      # Protected payments stay OFF on mainnet until all gates in docs/RUNBOOK.md
+      # ("Protected payments go-live rule") pass: API e2e on testnet (#699 / 4.94),
+      # Playwright tests (#719 / 5.74, #720 / 5.75), 7 consecutive green nightly
+      # probes (#750 / 8.41), mainnet contract deployed with 50 USDC cap (#646 / 9.24),
+      # `pnpm preflight:mainnet` (#746 / 8.37), and the owner's legal review
+      # (ADR 0003 / #734). Flip API and web flags in the same deploy.
+      - key: PROTECTED_PAYMENTS_ENABLED
+        value: "false"
 
       # Cash-out to fiat. Uncomment ALL FOUR together, set OFFRAMP=anchor
       # above, set NEXT_PUBLIC_OFFRAMP_MODE=anchor on the web deployment, and

@@ -81,3 +81,9 @@ services:
       # changes on every restart and any wallet that cached it breaks.
       - key: SERVER_SIGNING_SECRET
         sync: false
+      # Protected payments stay OFF on testnet staging too. The nightly probe
+      # (#750 / 8.41) runs its own API process with the flag enabled, matching
+      # the refund probe. Do not flip until all gates in docs/RUNBOOK.md
+      # ("Protected payments go-live rule") pass.
+      - key: PROTECTED_PAYMENTS_ENABLED
+        value: "false"
