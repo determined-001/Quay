@@ -43,6 +43,14 @@ import type {
   OffRampTelemetrySummary,
   AssetRef,
   WithdrawTransfer,
+  ContractEventCursor,
+  ContractEventCursorRepository,
+  ProtectedOrder,
+  ProtectedOrderRepository,
+  ProtectedOrderState,
+  ProtectedPreparedTx,
+  ProtectedPreparedTxRepository,
+  ProtectEvent,
 } from "@checkout/core";
 import { assertRefundTransition, InvalidCursorError } from "@checkout/core";
 import type { DB } from "../db/client";
@@ -54,6 +62,7 @@ import {
   webhookDeliveries,
   webhookQueue,
   watcherCursors,
+  contractEventCursors,
   processedTx,
   offrampQuotes,
   offrampJobs,
@@ -68,6 +77,9 @@ import {
   sellerProfile,
   refunds,
   invoiceCounters,
+  protectedOrders,
+  protectedOrderEvents,
+  protectedPreparedTxs,
 } from "../db/schema";
 import { ProfileFieldRejectedError, fromStroops, sep9Field, toStroops } from "@checkout/core";
 import { newId } from "../services/ids";
@@ -317,6 +329,14 @@ export class DrizzleLinkRepository implements LinkRepository {
       .onConflictDoNothing({ target: [linkPayments.txHash, linkPayments.operationId] });
   }
 
+  async markPaidIfActive(id: string, paid: { txHash: string; payer: string; paidAmount: string }): Promise<boolean> {
+    const result = await this.db
+      .update(links)
+      .set({ status: "paid", ...paid, updatedAt: Date.now() })
+      .where(and(eq(links.id, id), eq(links.status, "active")));
+    return result.rowsAffected === 1;
+  }
+
   async paymentLedger(txHash: string): Promise<number | null> {
     const rows = await this.db
       .select({ ledger: linkPayments.ledger })
@@ -535,6 +555,259 @@ export class DrizzleRefundRepository implements RefundRepository {
       .set(set)
       .where(and(eq(refunds.id, id), eq(refunds.status, from)));
     return result.rowsAffected === 1;
+  }
+}
+
+const OPEN_STATES: ProtectedOrderState[] = ["held", "accepted"];
+
+function rowToProtectedOrder(row: typeof protectedOrders.$inferSelect): ProtectedOrder {
+  const { assetCode, assetIssuer, duplicate: _duplicate, acceptWarnedAt: _warned, state, ...rest } = row;
+  return { ...rest, state: state as ProtectedOrderState, asset: { code: assetCode, issuer: assetIssuer } };
+}
+
+function rowToProtectEvent(row: typeof protectedOrderEvents.$inferSelect): ProtectEvent {
+  const base = {
+    id: row.eventId,
+    contractId: row.contractId,
+    orderId: row.orderId,
+    seller: row.seller,
+    buyer: row.buyer,
+    amount: row.amount,
+    remaining: row.remaining,
+    txHash: row.txHash,
+    ledger: row.ledger,
+    closedAt: row.ledgerClosedAt,
+  };
+  if (row.kind === "paid") return { ...base, kind: "paid", acceptDeadline: row.acceptDeadline! };
+  if (row.kind === "accepted") return { ...base, kind: "accepted", releaseAt: row.releaseAt! };
+  return { ...base, kind: row.kind as "refunded" | "reclaimed" | "confirmed" | "released" };
+}
+
+/** Protected orders and their contract events in libSQL (issue 4.71). */
+export class DrizzleProtectedOrderRepository implements ProtectedOrderRepository {
+  constructor(private readonly db: DB) {}
+
+  async findByOrderId(orderId: string): Promise<ProtectedOrder | null> {
+    const rows = await this.db.select().from(protectedOrders).where(eq(protectedOrders.orderId, orderId)).limit(1);
+    return rows[0] ? rowToProtectedOrder(rows[0]) : null;
+  }
+
+  async listByLink(linkId: string): Promise<ProtectedOrder[]> {
+    return this.listByLinks([linkId]);
+  }
+
+  async listByLinks(linkIds: string[]): Promise<ProtectedOrder[]> {
+    if (linkIds.length === 0) return [];
+    const rows = await this.db
+      .select()
+      .from(protectedOrders)
+      .where(inArray(protectedOrders.linkId, linkIds))
+      .orderBy(desc(protectedOrders.createdAt), desc(protectedOrders.orderId));
+    return rows.map(rowToProtectedOrder);
+  }
+
+  async listBySeller(
+    seller: string,
+    options: { states?: ProtectedOrderState[]; limit?: number } = {},
+  ): Promise<ProtectedOrder[]> {
+    const rows = await this.db
+      .select()
+      .from(protectedOrders)
+      .where(
+        and(
+          eq(protectedOrders.seller, seller),
+          options.states ? inArray(protectedOrders.state, options.states) : undefined,
+        ),
+      )
+      .orderBy(desc(protectedOrders.createdAt), desc(protectedOrders.orderId))
+      .limit(options.limit ?? 100);
+    return rows.map(rowToProtectedOrder);
+  }
+
+  async listAll(limit: number): Promise<ProtectedOrder[]> {
+    const rows = await this.db
+      .select()
+      .from(protectedOrders)
+      .orderBy(asc(protectedOrders.createdAt), asc(protectedOrders.orderId))
+      .limit(limit);
+    return rows.map(rowToProtectedOrder);
+  }
+
+  async listOpen(): Promise<ProtectedOrder[]> {
+    const rows = await this.db
+      .select()
+      .from(protectedOrders)
+      .where(inArray(protectedOrders.state, OPEN_STATES))
+      .orderBy(asc(protectedOrders.acceptDeadline), asc(protectedOrders.orderId));
+    return rows.map(rowToProtectedOrder);
+  }
+
+  async applyEvent(event: ProtectEvent, next: ProtectedOrder): Promise<{ inserted: boolean }> {
+    const { asset, linkId, ...order } = next;
+    const row = { ...order, lastEventId: event.id, assetCode: asset.code, assetIssuer: asset.issuer };
+    // Everything a later event can change. The link and `duplicate` belong to setLink.
+    const { orderId: _orderId, createdAt: _createdAt, ...changes } = row;
+    const [inserted] = await this.db.batch([
+      this.db
+        .insert(protectedOrderEvents)
+        .values({
+          eventId: event.id,
+          contractId: event.contractId,
+          orderId: event.orderId,
+          kind: event.kind,
+          seller: event.seller,
+          buyer: event.buyer,
+          amount: event.amount,
+          remaining: event.remaining,
+          acceptDeadline: event.kind === "paid" ? event.acceptDeadline : null,
+          releaseAt: event.kind === "accepted" ? event.releaseAt : null,
+          txHash: event.txHash,
+          ledger: event.ledger,
+          ledgerClosedAt: event.closedAt,
+          createdAt: Date.now(),
+        })
+        .onConflictDoNothing(),
+      this.db
+        .insert(protectedOrders)
+        .values({ ...row, linkId })
+        .onConflictDoUpdate({
+          target: protectedOrders.orderId,
+          set: changes,
+          setWhere: lt(protectedOrders.lastEventId, event.id),
+        }),
+    ]);
+    return { inserted: inserted.rowsAffected === 1 };
+  }
+
+  async setLink(orderId: string, linkId: string, duplicate: boolean): Promise<void> {
+    await this.db.update(protectedOrders).set({ linkId, duplicate }).where(eq(protectedOrders.orderId, orderId));
+  }
+
+  async isDuplicate(orderId: string): Promise<boolean> {
+    const rows = await this.db
+      .select({ duplicate: protectedOrders.duplicate })
+      .from(protectedOrders)
+      .where(eq(protectedOrders.orderId, orderId))
+      .limit(1);
+    return rows[0]?.duplicate ?? false;
+  }
+
+  async listAcceptWarningDue(nowSecs: number, leadSecs: number, limit: number): Promise<ProtectedOrder[]> {
+    const rows = await this.db
+      .select()
+      .from(protectedOrders)
+      .where(
+        and(
+          eq(protectedOrders.state, "held"),
+          isNotNull(protectedOrders.linkId),
+          isNull(protectedOrders.acceptWarnedAt),
+          gte(protectedOrders.acceptDeadline, nowSecs),
+          lte(protectedOrders.acceptDeadline, nowSecs + leadSecs),
+          sql`${protectedOrders.acceptDeadline} - ${nowSecs} <= (${protectedOrders.acceptDeadline} - ${protectedOrders.paidAt}) / 2`,
+        ),
+      )
+      .orderBy(asc(protectedOrders.acceptDeadline), asc(protectedOrders.orderId))
+      .limit(limit);
+    return rows.map(rowToProtectedOrder);
+  }
+
+  async claimAcceptWarning(orderId: string): Promise<boolean> {
+    const result = await this.db
+      .update(protectedOrders)
+      .set({ acceptWarnedAt: Date.now() })
+      .where(and(eq(protectedOrders.orderId, orderId), isNull(protectedOrders.acceptWarnedAt)));
+    return result.rowsAffected === 1;
+  }
+
+  async releaseAcceptWarning(orderId: string): Promise<void> {
+    await this.db.update(protectedOrders).set({ acceptWarnedAt: null }).where(eq(protectedOrders.orderId, orderId));
+  }
+
+  async listPendingNotifications(limit: number): Promise<ProtectEvent[]> {
+    const rows = await this.db
+      .select({ event: protectedOrderEvents })
+      .from(protectedOrderEvents)
+      .innerJoin(protectedOrders, eq(protectedOrders.orderId, protectedOrderEvents.orderId))
+      .where(and(isNull(protectedOrderEvents.notifiedAt), isNotNull(protectedOrders.linkId)))
+      .orderBy(asc(protectedOrderEvents.eventId))
+      .limit(limit);
+    return rows.map((r) => rowToProtectEvent(r.event));
+  }
+
+  async claimNotification(eventId: string): Promise<boolean> {
+    const result = await this.db
+      .update(protectedOrderEvents)
+      .set({ notifiedAt: Date.now() })
+      .where(and(eq(protectedOrderEvents.eventId, eventId), isNull(protectedOrderEvents.notifiedAt)));
+    return result.rowsAffected === 1;
+  }
+
+  async releaseNotification(eventId: string): Promise<void> {
+    await this.db.update(protectedOrderEvents).set({ notifiedAt: null }).where(eq(protectedOrderEvents.eventId, eventId));
+  }
+
+  async countMatchedBySeller(seller: string, contractId: string): Promise<number> {
+    const rows = await this.db
+      .select({ count: sql<number>`count(*)` })
+      .from(protectedOrders)
+      .where(
+        and(
+          eq(protectedOrders.seller, seller),
+          eq(protectedOrders.contractId, contractId),
+          isNotNull(protectedOrders.linkId),
+        ),
+      );
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  async listMatchedEvents(
+    seller: string,
+    kind: ProtectEvent["kind"],
+    options: { before?: string; limit?: number } = {},
+  ): Promise<ProtectEvent[]> {
+    const rows = await this.db
+      .select({ event: protectedOrderEvents })
+      .from(protectedOrderEvents)
+      .innerJoin(protectedOrders, eq(protectedOrders.orderId, protectedOrderEvents.orderId))
+      .where(
+        and(
+          eq(protectedOrderEvents.seller, seller),
+          eq(protectedOrderEvents.kind, kind),
+          isNotNull(protectedOrders.linkId),
+          options.before ? lt(protectedOrderEvents.eventId, options.before) : undefined,
+        ),
+      )
+      .orderBy(desc(protectedOrderEvents.eventId))
+      .limit(options.limit ?? 100);
+    return rows.map((r) => rowToProtectEvent(r.event));
+  }
+}
+
+/** Prepared protected-payment transactions in libSQL (issue 4.76). */
+export class DrizzleProtectedPreparedTxRepository implements ProtectedPreparedTxRepository {
+  constructor(private readonly db: DB) {}
+
+  async create(tx: ProtectedPreparedTx): Promise<void> {
+    await this.db.insert(protectedPreparedTxs).values(tx);
+  }
+
+  async findById(id: string): Promise<ProtectedPreparedTx | null> {
+    const rows = await this.db.select().from(protectedPreparedTxs).where(eq(protectedPreparedTxs.id, id)).limit(1);
+    return (rows[0] as ProtectedPreparedTx | undefined) ?? null;
+  }
+
+  async findByOrderId(orderId: string, action: ProtectedPreparedTx["action"]): Promise<ProtectedPreparedTx | null> {
+    const rows = await this.db
+      .select()
+      .from(protectedPreparedTxs)
+      .where(and(eq(protectedPreparedTxs.orderId, orderId), eq(protectedPreparedTxs.action, action)))
+      .orderBy(desc(protectedPreparedTxs.createdAt))
+      .limit(1);
+    return (rows[0] as ProtectedPreparedTx | undefined) ?? null;
+  }
+
+  async setSubmitted(id: string, txHash: string): Promise<void> {
+    await this.db.update(protectedPreparedTxs).set({ submittedTxHash: txHash }).where(eq(protectedPreparedTxs.id, id));
   }
 }
 
@@ -1271,6 +1544,67 @@ export class DrizzleWatcherStateRepository implements WatcherStateRepository {
       .insert(processedTx)
       .values({ txHash, operationId, linkId, createdAt: Date.now() })
       .onConflictDoNothing({ target: [processedTx.txHash, processedTx.operationId] });
+  }
+}
+
+export class DrizzleContractEventCursorRepository implements ContractEventCursorRepository {
+  constructor(private readonly db: DB) {}
+
+  async get(contractId: string): Promise<ContractEventCursor | null> {
+    const rows = await this.db
+      .select({
+        cursor: contractEventCursors.cursor,
+        lastLedger: contractEventCursors.lastLedger,
+        lastLedgerClosedAt: contractEventCursors.lastLedgerClosedAt,
+      })
+      .from(contractEventCursors)
+      .where(eq(contractEventCursors.contractId, contractId))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  async set(contractId: string, position: ContractEventCursor): Promise<void> {
+    await this.db
+      .insert(contractEventCursors)
+      .values({
+        contractId,
+        cursor: position.cursor,
+        lastLedger: position.lastLedger,
+        lastLedgerClosedAt: position.lastLedgerClosedAt,
+        updatedAt: Date.now(),
+      })
+      .onConflictDoUpdate({
+        target: contractEventCursors.contractId,
+        set: {
+          cursor: position.cursor,
+          lastLedger: position.lastLedger,
+          lastLedgerClosedAt: position.lastLedgerClosedAt,
+          updatedAt: Date.now(),
+        },
+      });
+  }
+
+  async advance(
+    contractId: string,
+    from: ContractEventCursor,
+    to: ContractEventCursor,
+  ): Promise<boolean> {
+    const updated = await this.db
+      .update(contractEventCursors)
+      .set({
+        cursor: to.cursor,
+        lastLedger: to.lastLedger,
+        lastLedgerClosedAt: to.lastLedgerClosedAt,
+        updatedAt: Date.now(),
+      })
+      .where(
+        and(
+          eq(contractEventCursors.contractId, contractId),
+          eq(contractEventCursors.cursor, from.cursor),
+        ),
+      )
+      .returning({ contractId: contractEventCursors.contractId });
+    return updated.length > 0;
   }
 }
 

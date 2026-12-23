@@ -102,13 +102,29 @@ docs:check-env-docs` keeps it in step with the code.
 
 ### Added
 
+- The Stellar package now detects protected-payment event cursors older than
+  the RPC retention window, records the missing ledger range, and can replay
+  archived contract events with the beta `queryEvents` method. It never skips
+  directly to the latest ledger (issue #665).
 - `DELETE /invoices/:id/client-data` (issue #616), only while `INVOICES_ENABLED` is on: erases
   the client's name, email and address from one invoice and keeps the accounting record.
-- A shared Countdown component for accept and release deadlines (issue #712):
+- A shared Countdown component for accept and release deadlines ([#712](https://github.com/determined-001/Quay/issues/712), [#760](https://github.com/determined-001/Quay/pull/760)):
   it shows the label, time left (days/hours, or `m:ss` below an hour) and the
   absolute deadline with its time zone, and its polite screen-reader
   announcement is only on while urgent. The pure formatting helpers accept a
   deadline in ledger seconds and match the contract's exact-second boundaries.
+  Protected payments are not yet wired up on `dev` (behind
+  `PROTECTED_PAYMENTS_ENABLED`, off by default, when enabled).
+- Protected-payment preflight helper in `@checkout/stellar` ([#668](https://github.com/determined-001/Quay/issues/668), [#753](https://github.com/determined-001/Quay/pull/753)):
+  `preflightProtectedPay` checks buyer and seller accounts, USDC trustlines,
+  buyer balance, XLM fee headroom, and self-payments before the buyer signs a
+  protected pay call. Not yet wired into the checkout flow (protected payments
+  will sit behind `PROTECTED_PAYMENTS_ENABLED`, off by default).
+- Mainnet Soroban RPC provider decision and probe script ([#745](https://github.com/determined-001/Quay/issues/745), [#762](https://github.com/determined-001/Quay/pull/762)):
+  adds `docs/decisions/0002-mainnet-soroban-rpc.md`, updates `docs/MAINNET.md`,
+  and adds `scripts/rpc-provider-probe.mjs` to measure RPC health, event
+  retention, latency, and `getEvents` support (with optional
+  `RPC_PROBE_HEADER` auth header).
 - `OFFRAMP_RATE_SOURCE=intel`: indicative cash-out quotes from Stellar Intel's
   rate comparison, for the anchor being cashed out through, with a fallback to
   the `static` or `http` settings. A market reference is labelled as one, and

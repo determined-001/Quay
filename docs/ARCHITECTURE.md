@@ -66,15 +66,19 @@ graph LR
 
 ### The rule: the domain never imports a chain SDK
 
-`packages/core` has zero dependencies on `@stellar/stellar-sdk`, `node:*` I/O modules, or
-either adapter package. Chain-specific behavior (building a Stellar transaction, polling
+`packages/core` has zero dependencies on `@stellar/stellar-sdk`, `node:*` I/O modules, either
+adapter package, or `@checkout/soroban` (the generated contract bindings, which import the
+Stellar SDK). Chain-specific behavior (building a Stellar transaction, polling
 Horizon, talking to an anchor's SEP endpoints) lives behind `RailPort` / `WatcherPort` /
 `OffRampPort` in the adapter packages. The domain only ever sees the port's plain-data
 shapes (`PaymentRequest`, `NormalizedPayment`, `OffRampQuote`, `OffRampJob`).
 
 **Enforcement:** this isn't just a convention — `scripts/check-domain-boundary.mjs` walks
-`packages/core/src` and fails if any file imports `@stellar/*`, any `node:*` module, or
-either adapter package. It runs in CI (`pnpm docs:check-domain-boundary`, see `ci.yml`), so
+`packages/core/src` and fails if any file imports `@stellar/*`, any `node:*` module, either
+adapter package (`@checkout/stellar`, `@checkout/offramp`) or `@checkout/soroban`. It
+counts every form: `import … from`, a re-export (`export … from`), a bare `import "x"` and a
+dynamic `import("x")`. `packages/core/test/exports.test.ts` pins the names the API and web
+import, so a change to `index.ts` cannot drop one. It runs in CI (`pnpm docs:check-domain-boundary`, see `ci.yml`), so
 a PR that violates the boundary fails the build, not just code review.
 
 The non-custodial rule — the server never signs for a seller — has its own guard.
@@ -345,6 +349,30 @@ or `incomplete`), `pending` (the anchor has it and is paying out), then `settled
 `pollCashOuts()` refreshes it on every poll, not only on a terminal state, and the dashboard pill,
 the link timeline and the CSV export (`offramp_status`) all read it. No extra link transition is needed.
 
+### Protected order states
+
+Generated from `PROTECTED_ORDER_TRANSITIONS` in `packages/core/src/domain/protected-order.ts`
+into `docs/generated/protected-order-diagram.mmd` by `scripts/gen-status-diagram.mjs`:
+
+```mermaid
+stateDiagram-v2
+  [*] --> held
+  held --> held
+  held --> accepted
+  held --> refunded
+  held --> reclaimed
+  accepted --> accepted
+  accepted --> refunded
+  accepted --> released
+  refunded --> [*]
+  reclaimed --> [*]
+  released --> [*]
+```
+
+- `held --> held` is a partial refund while the order is still awaiting seller acceptance.
+- `accepted --> accepted` is a partial refund after the seller has accepted the order.
+- There is no dispute state: v1 has no arbiter.
+
 ---
 
 ## How to add a new chain / anchor / rail
@@ -386,6 +414,8 @@ send instead of a payment link): usually doesn't need a new port at all — chec
 ---
 
 ## Decisions
+
+**Why an escrow contract (`quay-protect`) after removing the attestation contract.** The attestation contract removed in `#191` (`fde65667`) restated facts the classic ledger already held; `quay-protect` enforces rules the classic ledger cannot (admin-free escrow with accept deadline, partial refunds, and permissionless reclaim). It ships off by default, capped at 50 USDC on mainnet, and **not yet audited**, and waits on the owner's legal review before mainnet enablement. See [docs/decisions/0003-escrow-contract-after-attestation.md](./decisions/0003-escrow-contract-after-attestation.md).
 
 **Why polling is the default watcher.** `HorizonWatcher` polls
 (`WATCH_POLL_MS`, default 6s) instead of subscribing to Horizon's SSE stream. Polling is
