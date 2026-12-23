@@ -1469,11 +1469,13 @@ export class LinkService {
       ledger: event.ledger,
       createdAt: Date.now(),
     });
-    link.status = "paid";
-    link.txHash = event.txHash;
-    link.payer = order.buyer;
-    link.paidAmount = order.releasedAmount;
-    await this.deps.links.save(link);
+    const paid = { txHash: event.txHash, payer: order.buyer, paidAmount: order.releasedAmount };
+    if (this.deps.links.markPaidIfActive) {
+      // Another instance got there first: it fires the webhook.
+      if (!(await this.deps.links.markPaidIfActive(link.id, paid))) return;
+    }
+    Object.assign(link, { status: "paid", ...paid });
+    if (!this.deps.links.markPaidIfActive) await this.deps.links.save(link);
     metrics.linkStatusTransitionsTotal.inc({ to: "paid" });
     await this.fireWebhook(link, "link.paid", { overpaid: false, overpaidAmount: null });
   }

@@ -1,252 +1,210 @@
-// Worker edge-case tests for `ProtectWatcher` (issue 4.89 / #695).
-//
-// Drafted ahead of 4.71 (`protected_order_events`), 4.72 (`ProtectEventSource`),
-// 4.73 (`ProtectWatcher`), 2.28 (recorded RPC fixtures), and 2.21 (retention
-// gap backfill) merging on `dev`.
-//
-// Once those land, replace the local reference harness below with the real
-// `ProtectWatcher` + in-memory `ProtectedPaymentPort` fake + 2.28 fixtures.
+// ProtectWatcher against bad input (issue 695): duplicates, stale and impossible
+// events, gaps and crashes, on the real repositories and LinkService.
+import { sql } from "drizzle-orm";
+import { describe, expect, it, vi } from "vitest";
+import type { ProtectEvent } from "@checkout/core";
+import { EventCursorExpiredError, ProtectEventPoller, type ProtectCursor } from "@checkout/stellar";
+import { bootstrap, createDb } from "../src/db/client";
+import {
+  DrizzleLinkRepository,
+  DrizzleProtectedOrderRepository,
+  DrizzleProtectedPreparedTxRepository,
+} from "../src/repos/index";
+import { LinkService } from "../src/services/link-service";
+import { ProtectWatcher } from "../src/worker/protect-watcher";
 
-import { describe, expect, it } from "vitest";
+const USDC = { code: "USDC", issuer: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5" };
+const SELLER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
+const ORDER = "ab".repeat(32);
+const CURSOR = `${20n << 32n}-0`;
 
-type EventKind = "paid" | "accepted" | "refunded" | "reclaimed" | "confirmed" | "released";
-type OrderState = "held" | "accepted" | "refunded" | "reclaimed" | "released";
+const base = { contractId: "CPROTECT", ledger: 10, orderId: ORDER, seller: SELLER, buyer: "GBUYER" };
+const tx = (id: string) => ({ id, txHash: id.padEnd(64, "0") });
+const paid: ProtectEvent = {
+  ...base,
+  ...tx("0001"),
+  closedAt: 1_700_000_000_000,
+  kind: "paid",
+  amount: "10",
+  remaining: "10",
+  acceptDeadline: 1_700_000_600,
+};
+const accepted: ProtectEvent = {
+  ...base,
+  ...tx("0002"),
+  closedAt: 1_700_000_100_000,
+  kind: "accepted",
+  amount: "0",
+  remaining: "10",
+  releaseAt: 1_700_000_900,
+};
+const refunded: ProtectEvent = {
+  ...base,
+  ...tx("0003"),
+  closedAt: 1_700_000_200_000,
+  kind: "refunded",
+  amount: "2",
+  remaining: "8",
+};
+const released: ProtectEvent = {
+  ...base,
+  ...tx("0004"),
+  closedAt: 1_700_000_900_000,
+  kind: "released",
+  amount: "8",
+  remaining: "0",
+};
 
-interface MockEvent {
-  eventId: string;
-  orderId: string;
-  kind: EventKind;
-  remaining: string;
-  ledger: number;
-  linkId: string | null;
-}
+async function world() {
+  const { db, client } = createDb(":memory:");
+  await bootstrap(client);
+  const links = new DrizzleLinkRepository(db);
+  const orders = new DrizzleProtectedOrderRepository(db);
+  const prepared = new DrizzleProtectedPreparedTxRepository(db);
+  await links.create({
+    id: "lnk_1",
+    reference: "ref_1",
+    sellerId: "s_1",
+    destination: SELLER,
+    muxedId: null,
+    title: "Chair",
+    amount: "10",
+    asset: USDC,
+    expiresAt: null,
+  });
+  await prepared.create({
+    id: "ppt_1",
+    linkId: "lnk_1",
+    orderId: ORDER,
+    action: "pay",
+    source: "GBUYER",
+    amount: "10",
+    unsignedTxHash: "f".repeat(64),
+    expiresAt: 1_700_000_300_000,
+    submittedTxHash: null,
+    createdAt: 1,
+  });
+  const webhook = vi.fn(async () => {});
+  const warn = vi.fn();
+  let saved: ProtectCursor | null = null;
 
-interface MockOrder {
-  state: OrderState;
-  remaining: string;
-  lastEventId: string;
-  linkId: string | null;
-}
-
-interface MockDb {
-  orders: Map<string, MockOrder>;
-  events: Map<string, MockEvent>;
-  webhooks: string[];
-  logs: string[];
-  cursor: string | null;
-}
-
-function createDb(): MockDb {
-  return {
-    orders: new Map(),
-    events: new Map(),
-    webhooks: [],
-    logs: [],
-    cursor: null,
-  };
-}
-
-function applyRef(
-  db: MockDb,
-  ev: MockEvent,
-  failOnEventId?: string,
-): { applied: boolean; rejected: boolean } {
-  if (failOnEventId && ev.eventId === failOnEventId) {
-    throw new Error(`simulated crash on ${ev.eventId}`);
-  }
-  if (db.events.has(ev.eventId)) {
-    return { applied: false, rejected: false };
-  }
-
-  const existing = db.orders.get(ev.orderId);
-  if (!existing) {
-    if (ev.kind === "paid") {
-      db.events.set(ev.eventId, ev);
-      db.orders.set(ev.orderId, {
-        state: "held",
-        remaining: ev.remaining,
-        lastEventId: ev.eventId,
-        linkId: ev.linkId,
-      });
-      if (ev.linkId !== null) db.webhooks.push(`order.held:${ev.orderId}`);
-      return { applied: true, rejected: false };
-    }
-    // Missing `paid` event -> backfill from `get_order` before applying.
-    db.logs.push("protect.order.backfilled");
-    db.events.set(ev.eventId, ev);
-    db.orders.set(ev.orderId, {
-      state: ev.kind === "accepted" ? "accepted" : "held",
-      remaining: ev.remaining,
-      lastEventId: ev.eventId,
-      linkId: ev.linkId,
+  /** A watcher of its own, over the shared database, reading `events` as one page. */
+  const watcher = (events: ProtectEvent[] | Error, over: { orders?: DrizzleProtectedOrderRepository } = {}) => {
+    const service = new LinkService({
+      links,
+      webhooks: { listBySeller: async () => [] },
+    } as unknown as ConstructorParameters<typeof LinkService>[0]);
+    Object.assign(service, { fireWebhook: webhook });
+    return new ProtectWatcher({
+      poller: new ProtectEventPoller<ProtectEvent>({
+        startLedger: 1,
+        cursorStore: {
+          get: async () => saved,
+          set: async (cursor, ledger) => void (saved = { cursor, ledger }),
+        },
+        readPage: async () => {
+          if (events instanceof Error) throw events;
+          return { events, cursor: CURSOR, latestLedger: 20, oldestLedger: 1, skipped: 0 };
+        },
+      }),
+      orders: over.orders ?? orders,
+      prepared,
+      links,
+      linkService: service,
+      asset: USDC,
+      logger: { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn() } as never,
     });
-    return { applied: true, rejected: false };
-  }
+  };
 
-  // Older event: record in log, never move order backwards.
-  if (ev.eventId <= existing.lastEventId) {
-    db.events.set(ev.eventId, ev);
-    return { applied: false, rejected: false };
-  }
-
-  // Impossible transition example: `released` while `held`.
-  if (existing.state === "held" && ev.kind === "released") {
-    db.logs.push("protect.event.rejected");
-    return { applied: false, rejected: true };
-  }
-
-  const nextState: OrderState =
-    ev.kind === "accepted"
-      ? "accepted"
-      : ev.kind === "reclaimed"
-        ? "reclaimed"
-        : ev.kind === "confirmed" || ev.kind === "released"
-          ? "released"
-          : ev.remaining === "0"
-            ? "refunded"
-            : existing.state;
-
-  db.events.set(ev.eventId, ev);
-  db.orders.set(ev.orderId, {
-    ...existing,
-    state: nextState,
-    remaining: ev.remaining,
-    lastEventId: ev.eventId,
-  });
-  if (existing.linkId !== null) {
-    const hookName = ev.kind === "confirmed" ? "order.released" : `order.${ev.kind}`;
-    db.webhooks.push(`${hookName}:${ev.orderId}`);
-  }
-  return { applied: true, rejected: false };
-}
-
-function runOnce(
-  db: MockDb,
-  page: MockEvent[],
-  oldestLedger: number,
-  opts: { failOnEventId?: string; cursorLedger?: number } = {},
-): { gapDetected: boolean } {
-  if (opts.cursorLedger !== undefined && opts.cursorLedger < oldestLedger) {
-    db.logs.push("protect.retention.gap");
-    return { gapDetected: true };
-  }
-  for (const ev of page) {
-    const res = applyRef(db, ev, opts.failOnEventId);
-    if (res.rejected) {
-      return { gapDetected: false }; // do not advance cursor
-    }
-    db.cursor = ev.eventId;
-  }
-  return { gapDetected: false };
-}
-
-describe("ProtectWatcher edge cases (draft harness)", () => {
-  it("dedupes repeated pages, repeated events in a page, and concurrent instances x10", () => {
-    const ev: MockEvent = {
-      eventId: "0001",
-      orderId: "ord_1",
-      kind: "paid",
-      remaining: "10",
-      ledger: 100,
-      linkId: "lnk_1",
+  /** The rows that must be exact after any run. */
+  const rows = async () => {
+    const order = await orders.findByOrderId(ORDER);
+    const [count] = await db.all<{ n: number }>(sql`SELECT count(*) AS n FROM protected_order_events`);
+    return {
+      state: order?.state ?? null,
+      remaining: order?.remaining ?? null,
+      lastEventId: order?.lastEventId ?? null,
+      events: Number(count!.n),
+      link: (await links.findById("lnk_1"))!.status,
+      cursor: saved?.cursor ?? null,
     };
+  };
+  return { db, orders, links, watcher, rows, webhook, warn };
+}
 
-    // Repeated page & repeated event inside a page
-    const db = createDb();
-    runOnce(db, [ev, ev], 1);
-    runOnce(db, [ev], 1);
-    expect(db.events.size).toBe(1);
-    expect(db.webhooks).toEqual(["order.held:ord_1"]);
+const done = { state: "released", remaining: "0", lastEventId: "0004", events: 4, link: "paid", cursor: CURSOR };
+const all = [paid, accepted, refunded, released];
 
-    // 10 repeated concurrent-style runs leave identical single rows
-    for (let i = 0; i < 10; i++) {
-      const cdb = createDb();
-      runOnce(cdb, [ev], 1);
-      runOnce(cdb, [ev], 1);
-      expect(cdb.events.size).toBe(1);
-      expect(cdb.webhooks).toHaveLength(1);
-      expect(cdb.orders.get("ord_1")).toEqual({
-        state: "held",
-        remaining: "10",
-        lastEventId: "0001",
-        linkId: "lnk_1",
-      });
+describe("ProtectWatcher edge cases (issue 695)", () => {
+  it("leaves the same rows after the same page twice, or an event repeated inside it", async () => {
+    const w = await world();
+    const once = w.watcher([paid, paid, accepted, refunded, released, released]);
+    await once.runOnce();
+    await once.runOnce();
+    expect(await w.rows()).toEqual(done);
+    expect(w.webhook).toHaveBeenCalledTimes(1);
+  });
+
+  it("fires one webhook when two instances run the same page at once, ten times over", async () => {
+    for (let i = 0; i < 10; i += 1) {
+      const w = await world();
+      await Promise.all([w.watcher(all).runOnce(), w.watcher(all).runOnce()]);
+      expect(await w.rows()).toEqual(done);
+      expect(w.webhook).toHaveBeenCalledTimes(1);
+      expect(await w.links.sumPaymentsForLink("lnk_1")).toBe("8");
     }
   });
 
-  it("ignores out-of-order accepted after released and stale refunded events", () => {
-    const db = createDb();
-    runOnce(
-      db,
-      [
-        { eventId: "0001", orderId: "o1", kind: "paid", remaining: "10", ledger: 10, linkId: "l1" },
-        { eventId: "0002", orderId: "o1", kind: "accepted", remaining: "10", ledger: 11, linkId: "l1" },
-        { eventId: "0003", orderId: "o1", kind: "released", remaining: "0", ledger: 12, linkId: "l1" },
-        { eventId: "0002_late", orderId: "o1", kind: "accepted", remaining: "10", ledger: 11, linkId: "l1" },
-      ],
-      1,
-    );
-    expect(db.orders.get("o1")?.state).toBe("released");
-    expect(db.orders.get("o1")?.remaining).toBe("0");
-    expect(db.events.size).toBe(4);
-
-    // Stale refund older than lastEventId leaves remaining unchanged
-    runOnce(
-      db,
-      [{ eventId: "0002_r", orderId: "o1", kind: "refunded", remaining: "5", ledger: 11, linkId: "l1" }],
-      1,
-    );
-    expect(db.orders.get("o1")?.remaining).toBe("0");
+  it("logs a late, older event without moving the order back", async () => {
+    const w = await world();
+    await w.watcher([paid, accepted, released].map((e) => (e === released ? { ...released, amount: "10" } : e))).runOnce();
+    await w.watcher([refunded]).runOnce();
+    expect(await w.rows()).toEqual(done);
   });
 
-  it("handles unmatched paid, missing-paid backfill, impossible event, and retention gap", () => {
-    // Unmatched paid: no webhook
-    const db1 = createDb();
-    runOnce(db1, [{ eventId: "0001", orderId: "u1", kind: "paid", remaining: "5", ledger: 10, linkId: null }], 1);
-    expect(db1.orders.get("u1")?.linkId).toBeNull();
-    expect(db1.webhooks).toEqual([]);
-
-    // Missing paid -> backfill logged
-    const db2 = createDb();
-    runOnce(db2, [{ eventId: "0002", orderId: "b1", kind: "accepted", remaining: "5", ledger: 11, linkId: "l2" }], 1);
-    expect(db2.logs).toContain("protect.order.backfilled");
-
-    // Impossible event -> cursor does not advance and rejection is logged
-    const db3 = createDb();
-    runOnce(
-      db3,
-      [
-        { eventId: "0001", orderId: "x1", kind: "paid", remaining: "5", ledger: 10, linkId: "l3" },
-        { eventId: "0002", orderId: "x1", kind: "released", remaining: "0", ledger: 11, linkId: "l3" },
-      ],
-      1,
-    );
-    expect(db3.cursor).toBe("0001");
-    expect(db3.logs).toContain("protect.event.rejected");
-
-    // Retention gap -> does not silently skip
-    const db4 = createDb();
-    const res = runOnce(db4, [], 500, { cursorLedger: 100 });
-    expect(res.gapDetected).toBe(true);
-    expect(db4.logs).toContain("protect.retention.gap");
+  it("stores an order Quay never prepared without touching any link", async () => {
+    const w = await world();
+    const other = "cd".repeat(32);
+    await w.watcher([{ ...paid, orderId: other }]).runOnce();
+    expect(await w.orders.findByOrderId(other)).toMatchObject({ linkId: null, state: "held" });
+    expect((await w.rows()).link).toBe("active");
+    expect(w.webhook).not.toHaveBeenCalled();
   });
 
-  it("recovers cleanly from a crash on the third event of a page", () => {
-    const db = createDb();
-    const page: MockEvent[] = [
-      { eventId: "0001", orderId: "c1", kind: "paid", remaining: "10", ledger: 10, linkId: "l1" },
-      { eventId: "0002", orderId: "c1", kind: "accepted", remaining: "10", ledger: 11, linkId: "l1" },
-      { eventId: "0003", orderId: "c1", kind: "refunded", remaining: "5", ledger: 12, linkId: "l1" },
-    ];
-    expect(() => runOnce(db, page, 1, { failOnEventId: "0003" })).toThrow("simulated crash");
-    expect(db.events.size).toBe(2);
-    expect(db.cursor).toBe("0002");
+  it("does not advance past an impossible event", async () => {
+    const w = await world();
+    await expect(w.watcher([paid, { ...released, amount: "10" }]).runOnce()).rejects.toThrow("rejected");
+    expect(await w.rows()).toEqual({
+      state: "held",
+      remaining: "10",
+      lastEventId: "0001",
+      events: 1,
+      link: "active",
+      cursor: null,
+    });
+    expect(w.warn).toHaveBeenCalledWith(expect.anything(), "protect.event.rejected");
+  });
 
-    // Replay after restart: 1 & 2 skipped, 3 applied
-    runOnce(db, page, 1);
-    expect(db.events.size).toBe(3);
-    expect(db.cursor).toBe("0003");
-    expect(db.orders.get("c1")?.remaining).toBe("5");
-    expect(db.webhooks).toEqual(["order.held:c1", "order.accepted:c1", "order.refunded:c1"]);
+  it("surfaces an expired cursor instead of skipping ahead", async () => {
+    const w = await world();
+    const stale = new Error("startLedger must be within the ledger range: 5 - 9");
+    await expect(w.watcher(stale).runOnce()).rejects.toBeInstanceOf(EventCursorExpiredError);
+    expect((await w.rows()).cursor).toBeNull();
+  });
+
+  it("finishes the page after a crash on its third event, reapplying nothing", async () => {
+    const w = await world();
+    const crashing = new DrizzleProtectedOrderRepository(w.db);
+    const apply = crashing.applyEvent.bind(crashing);
+    let calls = 0;
+    crashing.applyEvent = async (event, next) => {
+      calls += 1;
+      if (calls === 3) throw new Error("crash");
+      return apply(event, next);
+    };
+    await expect(w.watcher(all, { orders: crashing }).runOnce()).rejects.toThrow("crash");
+    expect(await w.rows()).toMatchObject({ lastEventId: "0002", events: 2, cursor: null });
+    await w.watcher(all).runOnce();
+    expect(await w.rows()).toEqual(done);
   });
 });

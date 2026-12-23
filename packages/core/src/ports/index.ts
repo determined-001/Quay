@@ -860,6 +860,11 @@ export interface LinkRepository {
    *  operation. Two *different* operations that happen to share a `txHash`
    *  (a split payment) are two rows, not one (issue 4.11). */
   recordPayment(payment: LinkPaymentRecord): Promise<void>;
+  /**
+   * Marks a still-`active` link paid, in one statement. False when it is no
+   * longer active, so of two writers racing on the same release only one acts.
+   */
+  markPaidIfActive?(id: string, paid: { txHash: string; payer: string; paidAmount: string }): Promise<boolean>;
   /** Sum of every payment ever recorded for this link, as a decimal string
    *  ("0" if none). The authoritative source `paidAmount` is cached from. */
   sumPaymentsForLink(linkId: string): Promise<string>;

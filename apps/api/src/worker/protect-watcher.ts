@@ -80,7 +80,9 @@ export class ProtectWatcher {
       logger.warn({ eventId: event.id, orderId: event.orderId, reason: result.reason }, "protect.event.rejected");
       throw new ProtectEventRejectedError(event.id, result.reason);
     }
+    // A stale event is logged too; `applyEvent` leaves the newer order as it is.
     if (result.kind === "applied") await orders.applyEvent(event, result.order);
+    else if (stored) await orders.applyEvent(event, stored);
     const order = result.kind === "applied" ? result.order : stored;
     if (!order) return;
 

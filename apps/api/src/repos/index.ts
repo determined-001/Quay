@@ -329,6 +329,14 @@ export class DrizzleLinkRepository implements LinkRepository {
       .onConflictDoNothing({ target: [linkPayments.txHash, linkPayments.operationId] });
   }
 
+  async markPaidIfActive(id: string, paid: { txHash: string; payer: string; paidAmount: string }): Promise<boolean> {
+    const result = await this.db
+      .update(links)
+      .set({ status: "paid", ...paid, updatedAt: Date.now() })
+      .where(and(eq(links.id, id), eq(links.status, "active")));
+    return result.rowsAffected === 1;
+  }
+
   async paymentLedger(txHash: string): Promise<number | null> {
     const rows = await this.db
       .select({ ledger: linkPayments.ledger })
