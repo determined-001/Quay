@@ -194,6 +194,12 @@ importers:
 
   packages/soroban:
     dependencies:
+      '@checkout/core':
+        specifier: workspace:*
+        version: link:../core
+      '@checkout/stellar':
+        specifier: workspace:*
+        version: link:../stellar
       '@stellar/stellar-sdk':
         specifier: 16.2.0
         version: 16.2.0
