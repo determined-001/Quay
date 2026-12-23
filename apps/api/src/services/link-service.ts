@@ -2785,6 +2785,12 @@ export class LinkService {
     }
   }
 
+  /** Queues a protected-order payload (4.80) for the link's seller. */
+  async sendOrderWebhook(link: PaymentLink, payload: { event: string; data: object }): Promise<void> {
+    const hooks = await this.deps.webhooks.listBySeller(link.sellerId);
+    if (hooks.length > 0) await this.sender.enqueue(hooks, link.id, payload as Parameters<WebhookSender["enqueue"]>[2]);
+  }
+
   private async fireWebhook(
     link: PaymentLink,
     event: string,

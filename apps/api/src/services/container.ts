@@ -1,3 +1,4 @@
+import { sendPendingOrderWebhooks } from "./protected-webhooks";
 import { ProtectWatcher } from "../worker/protect-watcher";
 import { readProtectEvents } from "@checkout/soroban";
 import { initialStartLedger } from "./contract-event-cursor";
@@ -458,6 +459,15 @@ export async function createContainer(): Promise<Container> {
           links: linksRepo,
           linkService: service,
           asset: { code: "USDC", issuer: env.usdcIssuer },
+          afterTick: [
+            () =>
+              sendPendingOrderWebhooks({
+                orders: protectedOrdersRepo,
+                links: linksRepo,
+                send: (link, payload) => service.sendOrderWebhook(link, payload),
+                logger,
+              }),
+          ],
           logger,
         })
       : null;

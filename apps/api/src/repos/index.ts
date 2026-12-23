@@ -683,6 +683,29 @@ export class DrizzleProtectedOrderRepository implements ProtectedOrderRepository
     return rows[0]?.duplicate ?? false;
   }
 
+  async listPendingNotifications(limit: number): Promise<ProtectEvent[]> {
+    const rows = await this.db
+      .select({ event: protectedOrderEvents })
+      .from(protectedOrderEvents)
+      .innerJoin(protectedOrders, eq(protectedOrders.orderId, protectedOrderEvents.orderId))
+      .where(and(isNull(protectedOrderEvents.notifiedAt), isNotNull(protectedOrders.linkId)))
+      .orderBy(asc(protectedOrderEvents.eventId))
+      .limit(limit);
+    return rows.map((r) => rowToProtectEvent(r.event));
+  }
+
+  async claimNotification(eventId: string): Promise<boolean> {
+    const result = await this.db
+      .update(protectedOrderEvents)
+      .set({ notifiedAt: Date.now() })
+      .where(and(eq(protectedOrderEvents.eventId, eventId), isNull(protectedOrderEvents.notifiedAt)));
+    return result.rowsAffected === 1;
+  }
+
+  async releaseNotification(eventId: string): Promise<void> {
+    await this.db.update(protectedOrderEvents).set({ notifiedAt: null }).where(eq(protectedOrderEvents.eventId, eventId));
+  }
+
   async countMatchedBySeller(seller: string, contractId: string): Promise<number> {
     const rows = await this.db
       .select({ count: sql<number>`count(*)` })

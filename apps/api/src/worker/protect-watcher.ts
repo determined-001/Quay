@@ -24,6 +24,8 @@ export interface ProtectWatcherDeps {
   linkService: { applyProtectedTransition(order: ProtectedOrder, event: ProtectEvent): Promise<void> };
   /** The contract's token; events do not carry it. */
   asset: AssetRef;
+  /** Work done once per tick after the events are in, such as webhooks. */
+  afterTick?: ReadonlyArray<() => Promise<void>>;
   logger?: Logger;
   now?: () => number;
 }
@@ -68,6 +70,10 @@ export class ProtectWatcher {
       this.lastLedger = Number(BigInt(summary.cursor.split("-")[0]!) >> 32n);
       if (summary.caughtUp) this.caughtUpAt = this.now();
     } finally {
+      // Also after a failed page: the events before the failure are stored.
+      for (const task of this.deps.afterTick ?? []) {
+        await task().catch((err) => this.deps.logger?.error({ err }, "protect.after_tick.failed"));
+      }
       this.running = false;
     }
   }

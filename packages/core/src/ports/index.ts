@@ -976,6 +976,12 @@ export interface ProtectedOrderRepository {
   setLink(orderId: string, linkId: string, duplicate: boolean): Promise<void>;
   /** True for a second matched order on a link that already had one. */
   isDuplicate(orderId: string): Promise<boolean>;
+  /** Events of matched orders not yet sent as webhooks, oldest first (4.80). */
+  listPendingNotifications(limit: number): Promise<ProtectEvent[]>;
+  /** True for exactly one caller per event. */
+  claimNotification(eventId: string): Promise<boolean>;
+  /** Puts a claimed event back, after its webhook could not be queued. */
+  releaseNotification(eventId: string): Promise<void>;
   /** Orders of this seller that match one of their links. */
   countMatchedBySeller(seller: string, contractId: string): Promise<number>;
   /** Events of matched orders, newest first. `before` is an event id. */

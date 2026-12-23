@@ -11,6 +11,7 @@ import {
   DrizzleProtectedPreparedTxRepository,
 } from "../src/repos/index";
 import { LinkService } from "../src/services/link-service";
+import { sendPendingOrderWebhooks } from "../src/services/protected-webhooks";
 import { ProtectWatcher } from "../src/worker/protect-watcher";
 
 const USDC = { code: "USDC", issuer: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5" };
@@ -206,5 +207,40 @@ describe("ProtectWatcher edge cases (issue 695)", () => {
     expect(await w.rows()).toMatchObject({ lastEventId: "0002", events: 2, cursor: null });
     await w.watcher(all).runOnce();
     expect(await w.rows()).toEqual(done);
+  });
+});
+
+describe("protected-order webhooks (issue 686)", () => {
+  it("sends each matched event once, in order, with the state as of that event", async () => {
+    const w = await world();
+    await w.watcher(all).runOnce();
+    const sent: Array<[string, string, string]> = [];
+    const flush = () =>
+      sendPendingOrderWebhooks({
+        orders: w.orders,
+        links: w.links,
+        send: async (_link, p) => void sent.push([p.event, p.data.state, p.data.remaining]),
+      });
+    await Promise.all([flush(), flush()]);
+    await flush();
+    expect(sent.sort()).toEqual(
+      [
+        ["order.accepted", "accepted", "10"],
+        ["order.held", "held", "10"],
+        ["order.refunded", "accepted", "8"],
+        ["order.released", "released", "0"],
+      ].sort(),
+    );
+  });
+
+  it("retries an event whose webhook could not be queued, and ignores unmatched orders", async () => {
+    const w = await world();
+    await w.watcher([paid, { ...paid, ...tx("0009"), orderId: "cd".repeat(32) }]).runOnce();
+    const send = vi.fn().mockRejectedValueOnce(new Error("queue down")).mockResolvedValue(undefined);
+    const deps = { orders: w.orders, links: w.links, send };
+    await sendPendingOrderWebhooks(deps);
+    await sendPendingOrderWebhooks(deps);
+    await sendPendingOrderWebhooks(deps);
+    expect(send).toHaveBeenCalledTimes(2);
   });
 });

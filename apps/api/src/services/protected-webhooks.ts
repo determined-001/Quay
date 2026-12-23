@@ -1,11 +1,15 @@
-// Pure webhook event mapping and payload builder for `quay-protect` order events
-// (issue 4.80 / #686).
-//
-// Once 4.71 (`protected_order_events`), 4.73 (`ProtectWatcher`), and 4.85
-// (`PROTECTED_PAYMENTS_ENABLED`) land, the worker calls `protectedOrderPayload`
-// after claiming each row with:
-//   UPDATE protected_order_events SET notified_at = :now
-//   WHERE event_id = :id AND notified_at IS NULL
+// Protected-order webhooks (4.80): the payload, and the queueing of events the
+// worker has stored. `notified_at` is claimed before queueing, so two instances
+// never both send one event and a replay is never re-notified.
+import {
+  NOOP_LOGGER,
+  type LinkRepository,
+  type Logger,
+  type PaymentLink,
+  type ProtectedOrder,
+  type ProtectedOrderRepository,
+  type ProtectEvent,
+} from "@checkout/core";
 
 export type ProtectContractEventKind =
   | "paid"
@@ -41,7 +45,7 @@ export interface ProtectedWebhookOrderInput {
   contractId: string;
   state: "held" | "accepted" | "refunded" | "reclaimed" | "released";
   amount: string;
-  asset: { code: string; issuer?: string };
+  asset: { code: string; issuer?: string | null };
   buyer: string;
   /** Ledger time in unix seconds. */
   acceptDeadline: number;
@@ -68,7 +72,7 @@ export interface ProtectedOrderWebhookData {
   state: ProtectedWebhookOrderInput["state"];
   amount: string;
   remaining: string;
-  asset: { code: string; issuer?: string };
+  asset: { code: string; issuer?: string | null };
   buyer: string;
   txHash: string;
   ledgerClosedAt: string;
@@ -129,4 +133,59 @@ export function protectedOrderPayload(
   }
 
   return { event: name, data };
+}
+
+/** The order's state right after `event`, which may be older than its state now. */
+function stateAfter(order: ProtectedOrder, event: ProtectEvent): ProtectedWebhookOrderInput["state"] {
+  if (event.kind === "paid") return "held";
+  if (event.kind === "accepted") return "accepted";
+  if (event.kind === "reclaimed") return "reclaimed";
+  if (event.kind === "confirmed" || event.kind === "released") return "released";
+  if (event.remaining === "0") return "refunded";
+  const acceptedByThen = order.acceptedAt !== null && order.acceptedAt <= Math.floor(event.closedAt / 1000);
+  return acceptedByThen ? "accepted" : "held";
+}
+
+export interface ProtectedNotifierDeps {
+  orders: ProtectedOrderRepository;
+  links: Pick<LinkRepository, "findById">;
+  /** Queues one payload for the link's seller. */
+  send(link: PaymentLink, payload: ProtectedOrderWebhookPayload): Promise<void>;
+  logger?: Logger;
+}
+
+export async function sendPendingOrderWebhooks(deps: ProtectedNotifierDeps, limit = 100): Promise<void> {
+  const { orders, links, send, logger = NOOP_LOGGER } = deps;
+  for (const event of await orders.listPendingNotifications(limit)) {
+    if (!(await orders.claimNotification(event.id))) continue;
+    try {
+      const order = await orders.findByOrderId(event.orderId);
+      const link = order?.linkId ? await links.findById(order.linkId) : null;
+      if (!order || !link) continue;
+      const state = stateAfter(order, event);
+      const acceptedByThen = state === "accepted" || state === "released";
+      await send(
+        link,
+        protectedOrderPayload(
+          link,
+          {
+            ...order,
+            state,
+            releaseAt: acceptedByThen ? order.releaseAt : null,
+            duplicate: await orders.isDuplicate(order.orderId),
+          },
+          {
+            kind: event.kind,
+            remaining: event.remaining,
+            txHash: event.txHash,
+            ledgerClosedAt: Math.floor(event.closedAt / 1000),
+            ...(event.kind === "refunded" ? { refundAmount: event.amount } : {}),
+          },
+        ),
+      );
+    } catch (err) {
+      await orders.releaseNotification(event.id);
+      logger.error({ err, eventId: event.id }, "protect.webhook.failed");
+    }
+  }
 }
