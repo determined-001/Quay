@@ -20,6 +20,7 @@ import { idempotency } from "../middleware/idempotency";
 import { getLogger } from "../request-context";
 import { env } from "../env";
 import { refundsGate } from "../middleware/refunds-gate";
+import { protectionWarningsFor } from "../services/protected-deadline-warning";
 
 // The body of POST /links/:id/refunds (issue 4.59). The amount and the memo are
 // checked for meaning by the service; this only fixes the shape.
@@ -107,8 +108,20 @@ export function linkRoutes(c: Container, strictRateLimit: MiddlewareHandler): Ho
   // List the seller's links. Paid links carry their refund totals when refunds
   // are enabled, so the payments list can hide Refund once nothing is left
   // (issue 5.44) without a request per row.
+  // Held orders per link, for the seller only (4.92).
+  async function withProtectionWarnings<L extends { id: string }>(links: L[]) {
+    if (!env.protectedPaymentsEnabled || !c.protectedOrders) return links;
+    const orders = await c.protectedOrders.listByLinks(links.map((l) => l.id));
+    const nowSecs = Math.floor(Date.now() / 1000);
+    return links.map((link) => {
+      const own = orders.filter((o) => o.linkId === link.id);
+      const protectionWarnings = protectionWarningsFor(own, nowSecs, env.protectAcceptWarningSecs);
+      return protectionWarnings.length ? { ...link, protectionWarnings } : link;
+    });
+  }
+
   app.get("/", auth, async (ctx) => {
-    const links = await c.service.listLinks(ctx.get("seller").id);
+    const links = await withProtectionWarnings(await c.service.listLinks(ctx.get("seller").id));
     if (!env.refundsEnabled) return ctx.json({ links });
     const withRefunds = await Promise.all(
       links.map(async (link) =>
@@ -463,8 +476,9 @@ export function linkRoutes(c: Container, strictRateLimit: MiddlewareHandler): Ho
         refundSummary: linkRefundSummary(payments, refunds),
       };
     })();
+    const [link] = await withProtectionWarnings([result.link]);
     return ctx.json({
-      link: result.link,
+      link,
       request: result.request,
       deliveries,
       offrampExternalStatus,

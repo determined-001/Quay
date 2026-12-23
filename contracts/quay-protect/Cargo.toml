@@ -1,0 +1,16 @@
+[package]
+name = "quay-protect"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "30"
+
+[dev-dependencies]
+proptest = "1"
+soroban-sdk = { version = "30", features = ["testutils"] }
