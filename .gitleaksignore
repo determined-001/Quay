@@ -20,3 +20,7 @@
 # ever hashes with SHA-256 to look up a record in an in-memory test database, so it is not a credential. The
 # current tree generates the token at runtime; this entry covers the historical commit, which gitleaks still scans.
 c08c40308ad6e6fef01176202de6ac3abf82e9f3:apps/api/test/anchor-callbacks-route.test.ts:generic-api-key:13
+
+# The testnet USDC asset contract address in the deployment record (issue 9.23). `generic-api-key` matched it
+# because the field is called `token`. A `C...` contract address is public, not a credential.
+9671224192e76da39ca5c3bfbacad193327973da:deployments/testnet.json:generic-api-key:5
