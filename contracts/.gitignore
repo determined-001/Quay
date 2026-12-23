@@ -1,0 +1,3 @@
+target/
+quay-protect/test_snapshots/test/*
+!quay-protect/test_snapshots/test/failure_paths/

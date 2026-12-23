@@ -43,6 +43,8 @@ import type {
   OffRampTelemetrySummary,
   AssetRef,
   WithdrawTransfer,
+  ContractEventCursor,
+  ContractEventCursorRepository,
 } from "@checkout/core";
 import { assertRefundTransition, InvalidCursorError } from "@checkout/core";
 import type { DB } from "../db/client";
@@ -54,6 +56,7 @@ import {
   webhookDeliveries,
   webhookQueue,
   watcherCursors,
+  contractEventCursors,
   processedTx,
   offrampQuotes,
   offrampJobs,
@@ -1271,6 +1274,67 @@ export class DrizzleWatcherStateRepository implements WatcherStateRepository {
       .insert(processedTx)
       .values({ txHash, operationId, linkId, createdAt: Date.now() })
       .onConflictDoNothing({ target: [processedTx.txHash, processedTx.operationId] });
+  }
+}
+
+export class DrizzleContractEventCursorRepository implements ContractEventCursorRepository {
+  constructor(private readonly db: DB) {}
+
+  async get(contractId: string): Promise<ContractEventCursor | null> {
+    const rows = await this.db
+      .select({
+        cursor: contractEventCursors.cursor,
+        lastLedger: contractEventCursors.lastLedger,
+        lastLedgerClosedAt: contractEventCursors.lastLedgerClosedAt,
+      })
+      .from(contractEventCursors)
+      .where(eq(contractEventCursors.contractId, contractId))
+      .limit(1);
+    return rows[0] ?? null;
+  }
+
+  async set(contractId: string, position: ContractEventCursor): Promise<void> {
+    await this.db
+      .insert(contractEventCursors)
+      .values({
+        contractId,
+        cursor: position.cursor,
+        lastLedger: position.lastLedger,
+        lastLedgerClosedAt: position.lastLedgerClosedAt,
+        updatedAt: Date.now(),
+      })
+      .onConflictDoUpdate({
+        target: contractEventCursors.contractId,
+        set: {
+          cursor: position.cursor,
+          lastLedger: position.lastLedger,
+          lastLedgerClosedAt: position.lastLedgerClosedAt,
+          updatedAt: Date.now(),
+        },
+      });
+  }
+
+  async advance(
+    contractId: string,
+    from: ContractEventCursor,
+    to: ContractEventCursor,
+  ): Promise<boolean> {
+    const updated = await this.db
+      .update(contractEventCursors)
+      .set({
+        cursor: to.cursor,
+        lastLedger: to.lastLedger,
+        lastLedgerClosedAt: to.lastLedgerClosedAt,
+        updatedAt: Date.now(),
+      })
+      .where(
+        and(
+          eq(contractEventCursors.contractId, contractId),
+          eq(contractEventCursors.cursor, from.cursor),
+        ),
+      )
+      .returning({ contractId: contractEventCursors.contractId });
+    return updated.length > 0;
   }
 }
 
