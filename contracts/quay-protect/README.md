@@ -2,7 +2,7 @@
 
 Soroban contract for Quay protected payments.
 
-> **Status:** Not yet scaffolded on `dev` (waiting on `#625` / `9.3` and `#626` / `9.4`). This contract is **not yet audited**.
+> **Status:** in development. This contract is **not audited**.
 
 ## Errors
 

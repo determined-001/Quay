@@ -8,9 +8,11 @@
 
 use soroban_sdk::{contract, contractimpl};
 
+mod errors;
 mod storage;
 mod types;
 
+pub use errors::Error;
 pub use types::{Config, Order, OrderState};
 
 #[contract]
