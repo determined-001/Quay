@@ -1,3 +1,4 @@
+import { sweepAcceptDeadlines } from "./protected-deadline-warning";
 import { sendPendingOrderWebhooks } from "./protected-webhooks";
 import { ProtectWatcher } from "../worker/protect-watcher";
 import { readProtectEvents } from "@checkout/soroban";
@@ -465,6 +466,14 @@ export async function createContainer(): Promise<Container> {
                 orders: protectedOrdersRepo,
                 links: linksRepo,
                 send: (link, payload) => service.sendOrderWebhook(link, payload),
+                logger,
+              }),
+            () =>
+              sweepAcceptDeadlines({
+                orders: protectedOrdersRepo,
+                links: linksRepo,
+                send: (link, payload) => service.sendOrderWebhook(link, payload),
+                leadSecs: env.protectAcceptWarningSecs,
                 logger,
               }),
           ],

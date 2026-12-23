@@ -1,10 +1,13 @@
-// Pure helpers for warning sellers when a held protected order nears its
-// accept deadline (issue 4.92 / #698).
-//
-// Once 4.71 (`protected_orders` + `accept_warned_at` migration), 4.73
-// (`ProtectWatcher`), 4.75 (`protection` payload), and 4.85 (`env.ts`) merge,
-// `ProtectedPaymentService.sweepAcceptDeadlines(now)` uses these helpers to
-// claim rows atomically and enqueue `order.accept_deadline_near`.
+// Warns the seller when a held protected order nears its accept deadline
+// (4.92), and describes held orders for the dashboard.
+import {
+  NOOP_LOGGER,
+  type LinkRepository,
+  type Logger,
+  type PaymentLink,
+  type ProtectedOrder,
+  type ProtectedOrderRepository,
+} from "@checkout/core";
 
 export const DEFAULT_PROTECT_ACCEPT_WARNING_SECS = 21_600; // 6 hours
 
@@ -104,4 +107,41 @@ export function acceptDeadlineNearPayload(
       secondsLeft: Math.max(0, order.acceptDeadline - nowSecs),
     },
   };
+}
+
+/** One entry per held order, for the seller's own link responses only. */
+export function protectionWarningsFor(
+  orders: readonly ProtectedOrder[],
+  nowSecs: number,
+  leadSecs: number,
+): ProtectionWarning[] {
+  return orders.flatMap((order) => computeProtectionWarning(order, nowSecs, leadSecs) ?? []);
+}
+
+export interface AcceptDeadlineSweepDeps {
+  orders: ProtectedOrderRepository;
+  links: Pick<LinkRepository, "findById">;
+  send(link: PaymentLink, payload: AcceptDeadlineNearPayload): Promise<void>;
+  leadSecs: number;
+  now?: () => number;
+  logger?: Logger;
+}
+
+export async function sweepAcceptDeadlines(deps: AcceptDeadlineSweepDeps): Promise<void> {
+  const { orders, links, send, leadSecs, logger = NOOP_LOGGER } = deps;
+  const nowSecs = Math.floor((deps.now?.() ?? Date.now()) / 1000);
+  for (const order of await orders.listAcceptWarningDue(nowSecs, leadSecs, 100)) {
+    if (!(await orders.claimAcceptWarning(order.orderId))) continue;
+    try {
+      const link = await links.findById(order.linkId!);
+      if (!link) continue;
+      await send(
+        link,
+        acceptDeadlineNearPayload({ ...order, linkId: link.id, reference: link.reference }, nowSecs),
+      );
+    } catch (err) {
+      await orders.releaseAcceptWarning(order.orderId);
+      logger.error({ err, orderId: order.orderId }, "protect.accept_warning.failed");
+    }
+  }
 }

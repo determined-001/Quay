@@ -1518,6 +1518,7 @@ match one of the seller's links.
 | `order.refunded` | Each refund, partial or full. `refundAmount` is that refund |
 | `order.reclaimed` | The buyer took the money back after the accept deadline |
 | `order.released` | The money reached the seller. `releasedBy` is `buyer` or `window` |
+| `order.accept_deadline_near` | A held order is close to its accept deadline (`PROTECT_ACCEPT_WARNING_SECS`, at most half the window). `secondsLeft` says how long is left |
 
 ```json
 {

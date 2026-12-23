@@ -12,6 +12,7 @@ import {
 } from "../src/repos/index";
 import { LinkService } from "../src/services/link-service";
 import { sendPendingOrderWebhooks } from "../src/services/protected-webhooks";
+import { protectionWarningsFor, sweepAcceptDeadlines } from "../src/services/protected-deadline-warning";
 import { ProtectWatcher } from "../src/worker/protect-watcher";
 
 const USDC = { code: "USDC", issuer: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5" };
@@ -242,5 +243,29 @@ describe("protected-order webhooks (issue 686)", () => {
     await sendPendingOrderWebhooks(deps);
     await sendPendingOrderWebhooks(deps);
     expect(send).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("accept-deadline warnings (issue 698)", () => {
+  it("warns once, only inside the second half of the window, and retries a failed send", async () => {
+    const w = await world();
+    await w.watcher([paid]).runOnce(); // paid at ...000, deadline ...600
+    const send = vi.fn().mockRejectedValueOnce(new Error("queue down")).mockResolvedValue(undefined);
+    const sweep = (atSecs: number) =>
+      sweepAcceptDeadlines({ orders: w.orders, links: w.links, send, leadSecs: 21_600, now: () => atSecs * 1000 });
+
+    await sweep(1_700_000_299);
+    expect(send).not.toHaveBeenCalled();
+    await sweep(1_700_000_300);
+    await sweep(1_700_000_310);
+    await sweep(1_700_000_320);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[1]![1]).toMatchObject({
+      event: "order.accept_deadline_near",
+      data: { orderId: ORDER, linkId: "lnk_1", secondsLeft: 290 },
+    });
+    expect(protectionWarningsFor(await w.orders.listByLink("lnk_1"), 1_700_000_601, 21_600)).toEqual([
+      { orderId: ORDER, acceptDeadlineNear: true, reclaimable: true },
+    ]);
   });
 });

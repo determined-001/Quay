@@ -169,6 +169,8 @@ export const protectedOrders = sqliteTable("protected_orders", {
   acceptedAt: integer("accepted_at"),
   releaseAt: integer("release_at"),
   closedAt: integer("closed_at"),
+  /** When the seller was warned that the accept deadline is near (4.92), epoch ms. */
+  acceptWarnedAt: integer("accept_warned_at"),
   lastEventId: text("last_event_id").notNull(),
   createdAt: integer("created_at").notNull(),
   updatedAt: integer("updated_at").notNull(),

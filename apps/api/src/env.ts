@@ -423,6 +423,8 @@ export const env = {
   // and the Soroban RPC it reads from (testnet has a public default).
   protectContractId: process.env.PROTECT_CONTRACT_ID?.trim() || undefined,
   protectPollMs: num("PROTECT_POLL_MS", 6000),
+  // How long before a held order's accept deadline the seller is warned (4.92).
+  protectAcceptWarningSecs: num("PROTECT_ACCEPT_WARNING_SECS", 21_600),
   sorobanRpcUrl: process.env.SOROBAN_RPC_URL?.trim() || undefined,
   protectedPaymentsEnabled:
     process.env.PROTECTED_PAYMENTS_ENABLED === "1" || process.env.PROTECTED_PAYMENTS_ENABLED === "true",

@@ -976,6 +976,14 @@ export interface ProtectedOrderRepository {
   setLink(orderId: string, linkId: string, duplicate: boolean): Promise<void>;
   /** True for a second matched order on a link that already had one. */
   isDuplicate(orderId: string): Promise<boolean>;
+  /**
+   * Matched held orders not yet warned about, whose accept deadline is within
+   * `leadSecs` and within half their own window. Nearest deadline first (4.92).
+   */
+  listAcceptWarningDue(nowSecs: number, leadSecs: number, limit: number): Promise<ProtectedOrder[]>;
+  /** True for exactly one caller per order. */
+  claimAcceptWarning(orderId: string): Promise<boolean>;
+  releaseAcceptWarning(orderId: string): Promise<void>;
   /** Events of matched orders not yet sent as webhooks, oldest first (4.80). */
   listPendingNotifications(limit: number): Promise<ProtectEvent[]>;
   /** True for exactly one caller per event. */

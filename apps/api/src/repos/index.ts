@@ -561,7 +561,7 @@ export class DrizzleRefundRepository implements RefundRepository {
 const OPEN_STATES: ProtectedOrderState[] = ["held", "accepted"];
 
 function rowToProtectedOrder(row: typeof protectedOrders.$inferSelect): ProtectedOrder {
-  const { assetCode, assetIssuer, duplicate: _duplicate, state, ...rest } = row;
+  const { assetCode, assetIssuer, duplicate: _duplicate, acceptWarnedAt: _warned, state, ...rest } = row;
   return { ...rest, state: state as ProtectedOrderState, asset: { code: assetCode, issuer: assetIssuer } };
 }
 
@@ -681,6 +681,37 @@ export class DrizzleProtectedOrderRepository implements ProtectedOrderRepository
       .where(eq(protectedOrders.orderId, orderId))
       .limit(1);
     return rows[0]?.duplicate ?? false;
+  }
+
+  async listAcceptWarningDue(nowSecs: number, leadSecs: number, limit: number): Promise<ProtectedOrder[]> {
+    const rows = await this.db
+      .select()
+      .from(protectedOrders)
+      .where(
+        and(
+          eq(protectedOrders.state, "held"),
+          isNotNull(protectedOrders.linkId),
+          isNull(protectedOrders.acceptWarnedAt),
+          gte(protectedOrders.acceptDeadline, nowSecs),
+          lte(protectedOrders.acceptDeadline, nowSecs + leadSecs),
+          sql`${protectedOrders.acceptDeadline} - ${nowSecs} <= (${protectedOrders.acceptDeadline} - ${protectedOrders.paidAt}) / 2`,
+        ),
+      )
+      .orderBy(asc(protectedOrders.acceptDeadline), asc(protectedOrders.orderId))
+      .limit(limit);
+    return rows.map(rowToProtectedOrder);
+  }
+
+  async claimAcceptWarning(orderId: string): Promise<boolean> {
+    const result = await this.db
+      .update(protectedOrders)
+      .set({ acceptWarnedAt: Date.now() })
+      .where(and(eq(protectedOrders.orderId, orderId), isNull(protectedOrders.acceptWarnedAt)));
+    return result.rowsAffected === 1;
+  }
+
+  async releaseAcceptWarning(orderId: string): Promise<void> {
+    await this.db.update(protectedOrders).set({ acceptWarnedAt: null }).where(eq(protectedOrders.orderId, orderId));
   }
 
   async listPendingNotifications(limit: number): Promise<ProtectEvent[]> {
