@@ -68,7 +68,11 @@ function sleep(ms: number): Promise<void> {
 /** Runs `fn`, retrying retryable failures with backoff. Terminal failures
  *  (and the final attempt's failure, whatever it was) are rethrown as-is —
  *  callers that special-case e.g. 404 keep working unchanged. */
-export async function withHorizonRetry<T>(fn: () => Promise<T>, opts: RetryOptions = {}): Promise<T> {
+export async function withRetry<T>(
+  fn: () => Promise<T>,
+  opts: RetryOptions = {},
+  isRetryableFn: (err: unknown) => boolean = isRetryable,
+): Promise<T> {
   const maxAttempts = opts.maxAttempts ?? 3;
   const baseDelayMs = opts.baseDelayMs ?? 200;
   const maxDelayMs = opts.maxDelayMs ?? 5000;
@@ -77,11 +81,15 @@ export async function withHorizonRetry<T>(fn: () => Promise<T>, opts: RetryOptio
     try {
       return await fn();
     } catch (err) {
-      if (attempt >= maxAttempts || !isRetryable(err)) throw err;
+      if (attempt >= maxAttempts || !isRetryableFn(err)) throw err;
       const rawDelay = retryAfterMs(err) ?? backoffWithFullJitter(attempt, baseDelayMs, maxDelayMs);
       const delay = Math.min(rawDelay, maxDelayMs);
       opts.onRetry?.(attempt, err, delay);
       await sleep(delay);
     }
   }
+}
+
+export async function withHorizonRetry<T>(fn: () => Promise<T>, opts: RetryOptions = {}): Promise<T> {
+  return withRetry(fn, opts, isRetryable);
 }

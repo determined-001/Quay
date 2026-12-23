@@ -1,25 +1,40 @@
-import { toStroops } from "./money";
+// Protected orders: a buyer's USDC held by the `quay-protect` Soroban contract
+// until the seller accepts and delivers, the seller refunds it, or the buyer
+// reclaims it after the accept deadline.
+//
+// `quay-protect` is the source of truth; Quay's database mirrors it from
+// contract events. The contract decides what state an order is in, and this
+// model follows.
+//
+// There are no protected-order states in `LINK_STATUSES` (status.ts), for the
+// same reasons refunds are kept separate (see refund.ts:9-24):
+//
+//  - The link's machine describes a buyer paying and a seller cashing out.
+//    Putting escrow lifecycle states there would mix contract settlement with
+//    the link/off-ramp path and overwrite whether a link had been cashed out.
+//  - A protected order can take partial refunds while `held` or `accepted`
+//    and has its own terminal outcomes (`refunded`, `reclaimed`, `released`)
+//    that do not fit into a single link status field.
+//
+// There is deliberately NO dispute state: v1 has no arbiter or admin key that
+// can resolve disputes or redirect held funds.
+
+import { isValidAmount, toStroops } from "./money";
 import type { AssetRef } from "./payment-link";
 
-// Held, accepted and terminal states mirror the Soroban contract. This is
-// separate from link status because a protected order is contract-owned money,
-// while a link can remain usable for later payments.
 export const PROTECTED_ORDER_STATES = [
-  "held",
-  "accepted",
-  "refunded",
-  "reclaimed",
-  "released",
+  "held", // USDC is locked in the contract; waiting for the seller to accept before acceptDeadline
+  "accepted", // seller accepted before acceptDeadline; USDC awaits buyer confirm or releaseAt
+  "refunded", // seller refunded the full amount back to the buyer; contract balance for the order is 0
+  "reclaimed", // acceptDeadline passed with no accept and the remaining funds returned to the buyer
+  "released", // remaining funds were released to the seller by buyer confirm or after releaseAt
 ] as const;
 
 export type ProtectedOrderState = (typeof PROTECTED_ORDER_STATES)[number];
 
-export const PROTECTED_ORDER_TRANSITIONS: Record<
-  ProtectedOrderState,
-  readonly ProtectedOrderState[]
-> = {
-  held: ["held", "accepted", "refunded", "reclaimed"],
-  accepted: ["accepted", "refunded", "released"],
+const PROTECTED_ORDER_TRANSITIONS: Record<ProtectedOrderState, readonly ProtectedOrderState[]> = {
+  held: ["held", "accepted", "refunded", "reclaimed"], // held -> held is a partial refund
+  accepted: ["accepted", "refunded", "released"], // accepted -> accepted is a partial refund
   refunded: [],
   reclaimed: [],
   released: [],
@@ -35,86 +50,136 @@ export function assertProtectedTransition(from: ProtectedOrderState, to: Protect
   }
 }
 
-export function isProtectedTerminal(status: ProtectedOrderState): boolean {
-  return PROTECTED_ORDER_TRANSITIONS[status].length === 0;
+export function isProtectedTerminal(state: ProtectedOrderState): boolean {
+  return PROTECTED_ORDER_TRANSITIONS[state].length === 0;
 }
 
 export interface ProtectedOrder {
+  /** 64 lowercase hex chars derived from the link reference and a random nonce. */
   orderId: string;
+  /** C-address of the deployed `quay-protect` contract holding this order. */
   contractId: string;
+  /** Associated payment link ID, if this order was prepared for a Quay link. */
   linkId: string | null;
+  /** Seller Stellar address stored in the contract. */
   seller: string;
+  /** Buyer Stellar address that paid; the only destination a refund or reclaim can go to. */
   buyer: string;
+  /** Asset held in protection (USDC SAC). */
   asset: AssetRef;
+  /** Original amount moved into protection (canonical decimal string). */
   amount: string;
+  /** Amount still held by the contract for this order (decimal string). */
   remaining: string;
+  /** Cumulative amount refunded to the buyer so far (decimal string). */
   refundedTotal: string;
+  /** Amount released to the seller (decimal string). */
   releasedAmount: string;
+  /** Amount reclaimed by or on behalf of the buyer (decimal string). */
   reclaimedAmount: string;
   state: ProtectedOrderState;
-  /** Unix seconds read from the ledger. */
+  /**
+   * Ledger timestamps below (`paidAt`, `acceptDeadline`, `acceptedAt`,
+   * `releaseAt`, `closedAt`) are whole unix SECONDS — the same clock the
+   * Soroban contract reads (`env.ledger().timestamp()`). Every other timestamp
+   * in `@checkout/core` is epoch milliseconds.
+   */
   paidAt: number;
-  /** Unix seconds. */
   acceptDeadline: number;
+  /**
+   * Release window in seconds from the prepared pay call. The `paid` contract
+   * event does not carry it, so it may be null for orders discovered only from
+   * on-chain events. The `accepted` event carries `releaseAt`.
+   */
   releaseSecs: number | null;
-  /** Unix seconds. */
   acceptedAt: number | null;
-  /** Unix seconds. */
   releaseAt: number | null;
-  /** Unix seconds. */
   closedAt: number | null;
+  /** Last contract event ID applied to this record, used to ignore replays. */
   lastEventId: string | null;
-  /** Epoch milliseconds. */
+  /** Record creation timestamp (epoch ms). */
   createdAt: number;
-  /** Epoch milliseconds. */
+  /** Record last-update timestamp (epoch ms). */
   updatedAt: number;
 }
 
+/**
+ * Checks a `ProtectedOrder` for invariant violations. Returns an empty array
+ * when the order is internally consistent. Money comparisons are done in
+ * integer stroops, never floats.
+ */
 export function protectedOrderViolations(order: ProtectedOrder): string[] {
   const violations: string[] = [];
-  let amount: bigint;
-  let remaining: bigint;
-  let refunded: bigint;
-  let released: bigint;
-  let reclaimed: bigint;
-  try {
-    amount = toStroops(order.amount);
-    remaining = toStroops(order.remaining);
-    refunded = toStroops(order.refundedTotal);
-    released = toStroops(order.releasedAmount);
-    reclaimed = toStroops(order.reclaimedAmount);
-  } catch {
-    return ["invalid_amount"];
+
+  const amountFields = [
+    ["amount", order.amount],
+    ["remaining", order.remaining],
+    ["refundedTotal", order.refundedTotal],
+    ["releasedAmount", order.releasedAmount],
+    ["reclaimedAmount", order.reclaimedAmount],
+  ] as const;
+
+  let amountsValid = true;
+  for (const [name, value] of amountFields) {
+    if (!isValidAmount(value)) {
+      violations.push(`Invalid Stellar amount for ${name}: "${value}"`);
+      amountsValid = false;
+    }
   }
 
-  if (remaining + refunded + released + reclaimed !== amount) {
-    violations.push("amount_conservation");
+  if (amountsValid) {
+    const amount = toStroops(order.amount);
+    const remaining = toStroops(order.remaining);
+    const refundedTotal = toStroops(order.refundedTotal);
+    const releasedAmount = toStroops(order.releasedAmount);
+    const reclaimedAmount = toStroops(order.reclaimedAmount);
+
+    if (amount !== remaining + refundedTotal + releasedAmount + reclaimedAmount) {
+      violations.push("amount must equal remaining + refundedTotal + releasedAmount + reclaimedAmount");
+    }
+
+    const terminal = isProtectedTerminal(order.state);
+    if (terminal && remaining !== 0n) {
+      violations.push(`remaining must be 0 when state is terminal (${order.state})`);
+    }
+    if (!terminal && remaining === 0n) {
+      violations.push(`remaining must be greater than 0 when state is non-terminal (${order.state})`);
+    }
+
+    if (order.state === "refunded" && refundedTotal !== amount) {
+      violations.push("refunded state requires refundedTotal to equal amount");
+    }
+    if (order.state === "released") {
+      if (releasedAmount <= 0n) {
+        violations.push("released state requires releasedAmount > 0");
+      }
+      if (reclaimedAmount !== 0n) {
+        violations.push("released state requires reclaimedAmount to be 0");
+      }
+    }
+    if (order.state === "reclaimed") {
+      if (order.acceptedAt !== null) {
+        violations.push("reclaimed state requires acceptedAt to be null");
+      }
+      if (releasedAmount !== 0n) {
+        violations.push("reclaimed state requires releasedAmount to be 0");
+      }
+    }
   }
 
-  const terminal = isProtectedTerminal(order.state);
-  if (terminal !== (remaining === 0n)) {
-    violations.push("terminal_remaining");
+  if (order.state === "accepted" || order.state === "released") {
+    if (order.acceptedAt === null) {
+      violations.push(`${order.state} state requires acceptedAt to be set`);
+    }
+    if (order.releaseAt === null) {
+      violations.push(`${order.state} state requires releaseAt to be set`);
+    }
+    if (order.acceptedAt !== null && order.releaseAt !== null && order.releaseSecs !== null) {
+      if (order.releaseAt !== order.acceptedAt + order.releaseSecs) {
+        violations.push("releaseAt must equal acceptedAt + releaseSecs when releaseSecs is known");
+      }
+    }
   }
 
-  if (order.state === "refunded" && refunded !== amount) {
-    violations.push("refunded_total");
-  }
-  if (order.state === "released" && (released <= 0n || reclaimed !== 0n)) {
-    violations.push("released_amount");
-  }
-  if (order.state === "reclaimed" &&
-      (order.acceptedAt !== null || released !== 0n)) {
-    violations.push("reclaimed_amount");
-  }
-  if ((order.state === "accepted" || order.state === "released") &&
-      (order.acceptedAt === null || order.releaseAt === null)) {
-    violations.push("accepted_release_times");
-  }
-  if (order.releaseSecs !== null &&
-      order.acceptedAt !== null &&
-      order.releaseAt !== null &&
-      order.releaseAt !== order.acceptedAt + order.releaseSecs) {
-    violations.push("release_window");
-  }
   return violations;
 }

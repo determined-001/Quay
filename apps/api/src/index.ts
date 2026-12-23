@@ -26,6 +26,7 @@ import { requestContext } from "./request-context";
 import { buildAuthMiddleware, apiKeyRateLimitKey } from "./middleware/auth";
 import { installErrorHandler } from "./error-handler";
 import { startRefundPoller } from "./worker/watcher-loop";
+import { buildReadyPayload } from "./ready";
 
 const SHUTDOWN_TIMEOUT_MS = env.shutdownTimeoutMs;
 
@@ -165,20 +166,8 @@ async function main(): Promise<void> {
   // blip opening a breaker must not depool an instance that can still serve
   // checkout pages and link creation.
   app.get("/ready", async (ctx) => {
-    const ok = await container.ready();
-    const circuitBreakers = container.getWatcherCircuitBreakerStatus();
-    const metrics = container.getWatcherMetrics();
-
-    return ctx.json({
-      ok,
-      circuitBreakers,
-      metrics: {
-        accountsWatched: metrics.accountsWatched,
-        tickDurationMs: metrics.tickDurationMs,
-        circuitBreakersOpen: metrics.circuitBreakersOpen,
-        perAccountLag: Object.fromEntries(metrics.perAccountLag),
-      },
-    }, ok ? 200 : 503);
+    const body = await buildReadyPayload(container, env.protectedPaymentsEnabled);
+    return ctx.json(body, body.ok ? 200 : 503);
   });
 
   app.route("/links", linkRoutes(container, strictRateLimit));

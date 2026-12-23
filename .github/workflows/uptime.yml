@@ -70,6 +70,9 @@ jobs:
           UPTIME_MAINNET_API_URL: ${{ vars.UPTIME_MAINNET_API_URL }}
           UPTIME_MAINNET_WEB_URL: ${{ vars.UPTIME_MAINNET_WEB_URL }}
           UPTIME_MAINNET_SYNTHETIC_CHECK: ${{ vars.UPTIME_MAINNET_SYNTHETIC_CHECK }}
+          # Protect-watcher lag ceiling for the `${prefix}protect` target
+          # (issue 8.39). Unset means the script default of 900 seconds.
+          UPTIME_PROTECT_MAX_LAG_SECONDS: ${{ vars.UPTIME_PROTECT_MAX_LAG_SECONDS }}
         run: |
           node scripts/uptime-check.mjs | tee /tmp/uptime.log
           {

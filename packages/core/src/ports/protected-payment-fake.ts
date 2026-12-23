@@ -263,7 +263,6 @@ export class InMemoryProtectedPayments implements ProtectedPaymentPort {
         buyer: next.buyer,
         amount: next.amount,
         remaining: next.remaining,
-        asset: next.asset,
         acceptDeadline,
       });
       return;

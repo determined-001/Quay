@@ -114,7 +114,7 @@ describe("InMemoryProtectedPayments", () => {
     fake.execute(release, "GANYONE");
 
     const page = await fake.fetchEvents({ cursor: "0" }, 100);
-    const reduced = reduceProtectEvents(page.events);
+    const reduced = reduceProtectEvents(page.events, usdc);
     expect(reduced.orders.get(orderId)?.state).toBe("released");
   });
 
@@ -240,7 +240,7 @@ describe("InMemoryProtectedPayments", () => {
         fake.execute(refund, `GSELLER${i}`);
       }
       const page = await fake.fetchEvents({ startLedger: 1 }, 100);
-      const reduced = reduceProtectEvents(page.events);
+      const reduced = reduceProtectEvents(page.events, usdc);
       expect(reduced.orders.get(id)?.state).toBe(
         i % 3 === 0 ? "released" : i % 3 === 1 ? "reclaimed" : "refunded",
       );
