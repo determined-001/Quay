@@ -297,7 +297,7 @@ node scripts/check-project-hosts.mjs
 
 ## Contracts
 
-Once `contracts/quay-protect` lands, run the same checks CI runs in
+To work on `contracts/quay-protect`, run the same checks CI runs in
 [`.github/workflows/contracts.yml`](.github/workflows/contracts.yml) locally from
 `contracts/`:
 
