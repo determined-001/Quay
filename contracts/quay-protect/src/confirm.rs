@@ -1,15 +1,12 @@
 //! `confirm` entry-point logic for `quay-protect` (issue 9.9 / #631).
 //!
-//! Drafted ahead of #625 (`Cargo.toml`, `src/lib.rs`, `src/storage.rs`), #627
-//! (`pay`), #628 (`accept`), and #636 (`Error`, draft PR #789) merging on
-//! `dev`. Once those land, call `confirm::execute(...)` from
-//! `QuayProtect::confirm(env, order_id)` in `src/lib.rs` (and emit
-//! `events::Confirmed` in #633).
 
-use soroban_sdk::{token, BytesN, Env};
+use crate::{QuayProtect, QuayProtectArgs, QuayProtectClient};
+use soroban_sdk::{contractimpl, token, BytesN, Env};
 
 use crate::errors::Error;
-use crate::storage::{self, OrderState};
+use crate::storage;
+use crate::types::OrderState;
 
 /// Allows the stored buyer to release an `Accepted` order early to the stored
 /// seller (works both before and after `release_at`).
@@ -29,7 +26,7 @@ pub fn execute(env: Env, order_id: BytesN<32>) -> Result<(), Error> {
     order.state = OrderState::Released;
     storage::save_order(&env, &order_id, &order);
 
-    let config = storage::load_config(&env)?;
+    let config = storage::load_config(&env);
     token::TokenClient::new(&env, &config.token).transfer(
         &env.current_contract_address(),
         &order.seller,
@@ -37,4 +34,12 @@ pub fn execute(env: Env, order_id: BytesN<32>) -> Result<(), Error> {
     );
 
     Ok(())
+}
+
+#[contractimpl]
+impl QuayProtect {
+    /// The buyer releases an accepted order to the seller early.
+    pub fn confirm(env: Env, order_id: BytesN<32>) -> Result<(), Error> {
+        execute(env, order_id)
+    }
 }
