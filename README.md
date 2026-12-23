@@ -43,6 +43,34 @@ The loop, end to end:
 This is the non-custodial version of a hosted checkout (think Stripe-style PaymentIntent),
 built on the chain whose anchor network can actually settle to local rails.
 
+### Protected payments
+
+With a protected link, your payment waits in a public contract until the seller accepts the order; if they never do, you take it back yourself.
+
+- **Who can release the money:** the seller can collect only after accepting the order and either the buyer confirms delivery or the release window passes.
+- **Who can refund it:** the seller can refund at any time, and funds go back only to the wallet that paid.
+- **Who can reclaim it:** the buyer can reclaim the full payment after the accept deadline passes with no acceptance.
+- **No dispute arbiter in v1:** if there is a disagreement after acceptance, there is no third-party arbiter built into the contract.
+
+Protected payments are planned to ship dark behind `PROTECTED_PAYMENTS_ENABLED` (default off) and, when deployed on mainnet, will carry a **50 USDC per-payment cap** and be labeled **not yet audited**.
+
+### What is live where
+
+Filled strictly from the current repository config (`render.mainnet.yaml`, `render.yaml`, and `apps/api/src/env.ts`) — nothing is marked `Live` unless it is merged and enabled on that network today.
+
+| Piece | Mainnet | Testnet | Local |
+| --- | --- | --- | --- |
+| Direct payments | `Live` | `Live` | `Live` |
+| Off-ramp cash-out | `Built, off` (`OFFRAMP=none`) | `Live` (`OFFRAMP=testanchor`) | `Live` (`OFFRAMP=mock` by default) |
+| Refunds | `Built, off` | `Built, off` | `Built, off` |
+| Invoices | `Built, off` | `Live` | `Live` |
+| Pay in any asset | `Built, off` | `Built, off` | `Built, off` |
+| Protected payments (contract) | `Not built` | `Not built` | `Not built` |
+| Protected payments (checkout) | `Not built` | `Not built` | `Not built` |
+| Seller record | `Not built` | `Not built` | `Not built` |
+
+Refunds are switched off everywhere (`REFUNDS_ENABLED`) until the refund probe passes. Pay in any asset is switched off everywhere (`PATH_PAYMENTS_ENABLED`). Invoices are off on mainnet (`INVOICES_ENABLED`). Before protected payments are turned on anywhere their checks must pass: issues 4.94, 5.74, 5.75, and the nightly probe 8.41 (mainnet will also carry the 50 USDC per-payment cap and "not yet audited" notice until an independent audit completes).
+
 ---
 
 ## Quickstart (5-Minute Integration)
@@ -212,6 +240,14 @@ wallet paying the seller's wallet directly, with no intermediate account. That
 is the whole payment path — checkout pages expose the seller's own
 `destination` address ([`apps/api/src/routes/links.ts`](apps/api/src/routes/links.ts),
 `toCheckoutView`) and buyers pay it straight from their wallet.
+
+**Protected payments contract (planned):** unlike the keys in the table above,
+the planned `quay-protect` contract is not something the server holds. It is
+designed with no admin key, no upgrade path, no pause switch, and no sweep
+function — funds can leave only to the seller after acceptance, or back to the
+wallet that originally paid. The contract source (`contracts/quay-protect/`) and
+its review checklist are not yet merged in this repository; links will be added
+here once they land.
 
 Threat handling and reporting live in [`SECURITY.md`](SECURITY.md); the full
 component and flow detail is in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
@@ -403,6 +439,30 @@ see the `build` script in `apps/api/package.json`) and runs as the non-root
 | Embeddable widget (`/widget.js`) | **Real**, lightweight embeddable script rendering modal checkout. |
 | Auth | **Real, and enforced.** SEP-10 wallet login (`GET/POST /auth`) issues a short-lived session JWT (`sub`, `sellerId`, `jti`, `exp` ≤ 24h) and sets it as an httpOnly cookie; seller-authenticated middleware gates every `/webhooks` route and every `/links` route except the public checkout reads and submit (`GET /links/:id`, `POST /links/:id/submit`) and `GET /r/:reference` (401 unauthenticated, 404 for another seller's link, so ids are not confirmed), `POST /auth/logout` revokes a token by `jti`. Wallet-connect is wired in the dashboard and is how a seller signs in: the address they authenticate with becomes both their identity and their payout destination, so `POST /links` sets `destination` from the authenticated seller rather than from configuration. See [`docs/API.md`](docs/API.md#authentication). |
 
+### Protected payments: proof on the ledger
+
+Deployed on testnet, recorded in [`deployments/testnet.json`](deployments/testnet.json). The contract is not audited.
+
+- **Contract ID:** [`CCJ7XUJWIJT6EV4OI67PFJKDIENBJB4WN3QVEHIHKRZQTWWOFACORFYF`](https://stellar.expert/explorer/testnet/contract/CCJ7XUJWIJT6EV4OI67PFJKDIENBJB4WN3QVEHIHKRZQTWWOFACORFYF)
+- **Wasm hash:** `c914d96908976c8bd7876a11ce31fd0da71a061675fc7df6c679409a72e87759`
+
+| Action | Network | Transaction | What to look at |
+| --- | --- | --- | --- |
+| `pay` | Testnet | [`a3e45835…`](https://stellar.expert/explorer/testnet/tx/a3e458356a47491a82c87a7954dd245f9bc76935e8941b2b6ea1a4d6b4a71422) | The buyer's USDC moved into the contract. |
+| `accept` | Testnet | [`5138c5c8…`](https://stellar.expert/explorer/testnet/tx/5138c5c890de7ce06be1673faf5142660fb46a764058be1ed7474281de18a9a2) | The seller committed to the order. No money moved. |
+| `refund` | Testnet | [`ca0c7d9f…`](https://stellar.expert/explorer/testnet/tx/ca0c7d9fff5134b5db2853a44ddbebc5db0c0ec4981f99b5fd9d75babc4ee602) | Part of the money went from the contract back to the address that paid. |
+| `reclaim` | Testnet | [`7ca8647e…`](https://stellar.expert/explorer/testnet/tx/7ca8647ef2ef0b27c2c34d49140dc097f2cc38ce152faa297b1d4423b71be6e5) | The seller never accepted, so the money went back to the address that paid. |
+| `confirm` | Testnet | [`a7ddb994…`](https://stellar.expert/explorer/testnet/tx/a7ddb994b2fc60fc2239700d794e6f81ee1b1d015b963a1ddfc6dd3fcb496216) | The buyer confirmed, and what remained went to the seller. |
+| `release` | Testnet | [`d25e2e57…`](https://stellar.expert/explorer/testnet/tx/d25e2e57db6644480a5ca3bd429d6bfa63244c48d0a6af5153e1e012b76ddbbc) | The release window passed, and the money went to the seller. |
+
+Stellar testnet resets periodically — see the [testnet and futurenet data reset schedule](https://developers.stellar.org/docs/networks#testnet-and-futurenet-data-reset). When a reset wipes prior transactions, re-run the demo and update `deployments/testnet.json`.
+
+Verify every row against Horizon with:
+
+```bash
+node scripts/check-proof-table.mjs
+```
+
 ---
 
 ## Before you go live (the parts code can't do)
@@ -431,6 +491,8 @@ see the `build` script in `apps/api/package.json`) and runs as the non-root
 - **[Seller-signed anchor threat model](docs/THREAT-MODEL.md)** — assets, trust boundaries, implemented controls, failure paths, and open risks in anchor authentication and withdrawals.
 - **[Triage & review SLAs](docs/TRIAGE.md)** — issue taxonomy, 48h labelling SLA, and the stale-issue policy.
 - **[Cashing out: a merchant guide](docs/MERCHANT-CASH-OUT.md)** — connect to the anchor, verify identity, quote, cash out and send the transfer, step by step, with what each wallet signature can and cannot do.
+- **[FAQ: who can move my money?](docs/FAQ.md)** — who can move held and direct payments, whether Quay can sign or change the contract, what happens if Quay disappears or the parties disagree, and when money can wait or be lost — each answer linked to the code.
+- **[Protected payments: a buyer guide](docs/BUYER-PROTECTED-PAYMENTS.md)** — plain-language guide for buyers covering deadlines, reclaim steps, the no-arbiter v1 rule, trustline notes, and Stellar CLI recovery.
 - **[HTTP API reference](docs/API.md)** — endpoints, request/response shapes, and webhook delivery.
 - **[Runbook](docs/RUNBOOK.md)** — deploy, rollback, database backup/restore, key rotation, [anchor outage](docs/RUNBOOK.md#anchor-outage), [anchor incidents](docs/RUNBOOK.md#anchor-incidents), watcher-stuck, stuck off-ramp jobs, and the incident template.
 - **[Mainnet cutover](docs/MAINNET.md)** — choosing a production anchor, generating and funding real keys, the public-network guardrails and why each refuses to boot, and the pre-announcement verification list.
