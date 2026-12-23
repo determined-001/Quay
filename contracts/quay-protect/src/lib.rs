@@ -8,6 +8,7 @@
 
 use soroban_sdk::{contract, contractimpl, panic_with_error, Address, Env};
 
+mod accept;
 mod errors;
 mod getters;
 mod pay;
