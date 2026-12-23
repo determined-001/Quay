@@ -72,8 +72,7 @@ export default async function PayPage({
   }
 
   // A failed record fetch never blocks payment: the card is simply absent.
-  const protectedLink =
-    protectedPaymentsEnabled() && Boolean(data.protection) && data.protection?.enabled !== false;
+  const protectedLink = protectedPaymentsEnabled() && Boolean(data.link.protection);
   const record = protectedLink
     ? await api.getSellerRecord(data.link.destination).catch(() => null)
     : null;

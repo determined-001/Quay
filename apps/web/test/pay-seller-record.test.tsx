@@ -5,11 +5,10 @@ import { api } from "../lib/api";
 
 vi.mock("../app/components/CheckoutClient", () => ({ default: () => <p>pay here</p> }));
 
-const data = (extra: object) =>
+const data = (protection: object | null) =>
   ({
-    link: { id: "l", destination: "GSELLER", asset: { code: "USDC" }, title: "t", amount: "1" },
+    link: { id: "l", destination: "GSELLER", asset: { code: "USDC" }, title: "t", amount: "1", protection },
     request: {},
-    ...extra,
   }) as never;
 const record = {
   counts: { paid: 1, accepted: 0, refunded: 0, reclaimed: 0, released: 0 },
@@ -26,7 +25,7 @@ afterEach(() => {
 describe("pay page seller record", () => {
   it("shows the card on a protected link, and stays payable when the record fails", async () => {
     vi.stubEnv("PROTECTED_PAYMENTS_ENABLED", "true");
-    vi.spyOn(api, "getLink").mockResolvedValue(data({ protection: { enabled: true } }));
+    vi.spyOn(api, "getLink").mockResolvedValue(data({ acceptSecs: 3600, releaseSecs: 3600 }));
     const get = vi.spyOn(api, "getSellerRecord").mockResolvedValue(record);
     expect(await page()).toContain("record with protected payments");
 
@@ -38,10 +37,10 @@ describe("pay page seller record", () => {
 
   it("asks for nothing on a plain link or with the flag off", async () => {
     const get = vi.spyOn(api, "getSellerRecord");
-    const link = vi.spyOn(api, "getLink").mockResolvedValue(data({ protection: { enabled: true } }));
+    const link = vi.spyOn(api, "getLink").mockResolvedValue(data({ acceptSecs: 3600, releaseSecs: 3600 }));
     expect(await page()).not.toContain("record with protected payments");
     vi.stubEnv("PROTECTED_PAYMENTS_ENABLED", "true");
-    link.mockResolvedValue(data({}));
+    link.mockResolvedValue(data(null));
     await page();
     expect(get).not.toHaveBeenCalled();
   });
