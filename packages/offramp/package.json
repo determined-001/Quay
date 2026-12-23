@@ -19,5 +19,19 @@
   "devDependencies": {
     "vitest": "4.1.10",
     "@vitest/coverage-v8": "4.1.10"
-  }
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/determined-001/Quay.git",
+    "directory": "packages/offramp"
+  },
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ]
 }
