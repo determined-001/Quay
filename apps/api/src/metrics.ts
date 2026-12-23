@@ -317,7 +317,13 @@ const rateLimitStoreErrorsTotal = registry.counter(
   ["limiter"],
 );
 
+const protectedOrdersDrift = registry.gauge(
+  "protected_orders_drift",
+  "Protected orders that disagree with the contract at the last reconciliation",
+);
+
 export const metrics = {
+  protectedOrdersDrift,
   registry,
   paymentsMatchedTotal,
   linkStatusTransitionsTotal,
