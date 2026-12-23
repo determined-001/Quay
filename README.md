@@ -62,14 +62,14 @@ Filled strictly from the current repository config (`render.mainnet.yaml`, `rend
 | --- | --- | --- | --- |
 | Direct payments | `Live` | `Live` | `Live` |
 | Off-ramp cash-out | `Built, off` (`OFFRAMP=none`) | `Live` (`OFFRAMP=testanchor`) | `Live` (`OFFRAMP=mock` by default) |
-| Refunds | `Not built` | `Not built` | `Not built` |
-| Invoices | `Not built` | `Not built` | `Not built` |
-| Pay in any asset | `Not built` | `Not built` | `Not built` |
+| Refunds | `Built, off` | `Built, off` | `Built, off` |
+| Invoices | `Built, off` | `Live` | `Live` |
+| Pay in any asset | `Built, off` | `Built, off` | `Built, off` |
 | Protected payments (contract) | `Not built` | `Not built` | `Not built` |
 | Protected payments (checkout) | `Not built` | `Not built` | `Not built` |
 | Seller record | `Not built` | `Not built` | `Not built` |
 
-When protected payments and refunds ship behind flags, their gating checks will apply before any deployment turns them on: refunds are gated by the refund probe, and protected payments are gated by issues 4.94, 5.74, 5.75, and the nightly probe 8.41 (mainnet will also carry the 50 USDC per-payment cap and "not yet audited" notice until an independent audit completes).
+Refunds are switched off everywhere (`REFUNDS_ENABLED`) until the refund probe passes. Pay in any asset is switched off everywhere (`PATH_PAYMENTS_ENABLED`). Invoices are off on mainnet (`INVOICES_ENABLED`). Before protected payments are turned on anywhere their checks must pass: issues 4.94, 5.74, 5.75, and the nightly probe 8.41 (mainnet will also carry the 50 USDC per-payment cap and "not yet audited" notice until an independent audit completes).
 
 ---
 
