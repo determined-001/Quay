@@ -345,6 +345,30 @@ or `incomplete`), `pending` (the anchor has it and is paying out), then `settled
 `pollCashOuts()` refreshes it on every poll, not only on a terminal state, and the dashboard pill,
 the link timeline and the CSV export (`offramp_status`) all read it. No extra link transition is needed.
 
+### Protected order states
+
+Generated from `PROTECTED_ORDER_TRANSITIONS` in `packages/core/src/domain/protected-order.ts`
+into `docs/generated/protected-order-diagram.mmd` by `scripts/gen-status-diagram.mjs`:
+
+```mermaid
+stateDiagram-v2
+  [*] --> held
+  held --> held
+  held --> accepted
+  held --> refunded
+  held --> reclaimed
+  accepted --> accepted
+  accepted --> refunded
+  accepted --> released
+  refunded --> [*]
+  reclaimed --> [*]
+  released --> [*]
+```
+
+- `held --> held` is a partial refund while the order is still awaiting seller acceptance.
+- `accepted --> accepted` is a partial refund after the seller has accepted the order.
+- There is no dispute state: v1 has no arbiter.
+
 ---
 
 ## How to add a new chain / anchor / rail
@@ -386,6 +410,8 @@ send instead of a payment link): usually doesn't need a new port at all — chec
 ---
 
 ## Decisions
+
+**Why an escrow contract (`quay-protect`) after removing the attestation contract.** The attestation contract removed in `#191` (`fde65667`) restated facts the classic ledger already held; `quay-protect` enforces rules the classic ledger cannot (admin-free escrow with accept deadline, partial refunds, and permissionless reclaim). It ships off by default, capped at 50 USDC on mainnet, and **not yet audited**, and waits on the owner's legal review before mainnet enablement. See [docs/decisions/0003-escrow-contract-after-attestation.md](./decisions/0003-escrow-contract-after-attestation.md).
 
 **Why polling is the default watcher.** `HorizonWatcher` polls
 (`WATCH_POLL_MS`, default 6s) instead of subscribing to Horizon's SSE stream. Polling is
