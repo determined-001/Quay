@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["quay-protect"]
+
+[profile.release]
+opt-level = "z"
+# Required: money arithmetic must trap rather than wrap (9.26).
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true
