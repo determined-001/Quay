@@ -860,6 +860,11 @@ export interface LinkRepository {
    *  operation. Two *different* operations that happen to share a `txHash`
    *  (a split payment) are two rows, not one (issue 4.11). */
   recordPayment(payment: LinkPaymentRecord): Promise<void>;
+  /**
+   * Marks a still-`active` link paid, in one statement. False when it is no
+   * longer active, so of two writers racing on the same release only one acts.
+   */
+  markPaidIfActive?(id: string, paid: { txHash: string; payer: string; paidAmount: string }): Promise<boolean>;
   /** Sum of every payment ever recorded for this link, as a decimal string
    *  ("0" if none). The authoritative source `paidAmount` is cached from. */
   sumPaymentsForLink(linkId: string): Promise<string>;
@@ -923,6 +928,30 @@ export interface RefundRepository {
   ): Promise<boolean>;
 }
 
+/** A transaction Quay prepared for a wallet to sign (4.76). */
+export interface ProtectedPreparedTx {
+  id: string;
+  linkId: string;
+  /** 64 lowercase hex chars. */
+  orderId: string;
+  action: "pay" | "accept" | "refund" | "release" | "reclaim" | "confirm";
+  source: string;
+  amount: string | null;
+  unsignedTxHash: string;
+  /** Epoch ms. */
+  expiresAt: number;
+  submittedTxHash: string | null;
+  createdAt: number;
+}
+
+export interface ProtectedPreparedTxRepository {
+  create(tx: ProtectedPreparedTx): Promise<void>;
+  findById(id: string): Promise<ProtectedPreparedTx | null>;
+  /** The newest transaction prepared for this order and action. */
+  findByOrderId(orderId: string, action: ProtectedPreparedTx["action"]): Promise<ProtectedPreparedTx | null>;
+  setSubmitted(id: string, txHash: string): Promise<void>;
+}
+
 /**
  * Quay's copy of protected orders and the contract events behind them (4.71).
  * The contract is the source of truth; nothing here decides a transition.
@@ -936,6 +965,8 @@ export interface ProtectedOrderRepository {
     seller: string,
     options?: { states?: ProtectedOrderState[]; limit?: number },
   ): Promise<ProtectedOrder[]>;
+  /** Every order, oldest first, for reconciliation (4.83). */
+  listAll(limit: number): Promise<ProtectedOrder[]>;
   /** Orders the contract still holds money for. */
   listOpen(): Promise<ProtectedOrder[]>;
   /**
@@ -945,6 +976,22 @@ export interface ProtectedOrderRepository {
    */
   applyEvent(event: ProtectEvent, next: ProtectedOrder): Promise<{ inserted: boolean }>;
   setLink(orderId: string, linkId: string, duplicate: boolean): Promise<void>;
+  /** True for a second matched order on a link that already had one. */
+  isDuplicate(orderId: string): Promise<boolean>;
+  /**
+   * Matched held orders not yet warned about, whose accept deadline is within
+   * `leadSecs` and within half their own window. Nearest deadline first (4.92).
+   */
+  listAcceptWarningDue(nowSecs: number, leadSecs: number, limit: number): Promise<ProtectedOrder[]>;
+  /** True for exactly one caller per order. */
+  claimAcceptWarning(orderId: string): Promise<boolean>;
+  releaseAcceptWarning(orderId: string): Promise<void>;
+  /** Events of matched orders not yet sent as webhooks, oldest first (4.80). */
+  listPendingNotifications(limit: number): Promise<ProtectEvent[]>;
+  /** True for exactly one caller per event. */
+  claimNotification(eventId: string): Promise<boolean>;
+  /** Puts a claimed event back, after its webhook could not be queued. */
+  releaseNotification(eventId: string): Promise<void>;
   /** Orders of this seller that match one of their links. */
   countMatchedBySeller(seller: string, contractId: string): Promise<number>;
   /** Events of matched orders, newest first. `before` is an event id. */

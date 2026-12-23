@@ -48,6 +48,8 @@ import type {
   ProtectedOrder,
   ProtectedOrderRepository,
   ProtectedOrderState,
+  ProtectedPreparedTx,
+  ProtectedPreparedTxRepository,
   ProtectEvent,
 } from "@checkout/core";
 import { assertRefundTransition, InvalidCursorError } from "@checkout/core";
@@ -77,6 +79,7 @@ import {
   invoiceCounters,
   protectedOrders,
   protectedOrderEvents,
+  protectedPreparedTxs,
 } from "../db/schema";
 import { ProfileFieldRejectedError, fromStroops, sep9Field, toStroops } from "@checkout/core";
 import { newId } from "../services/ids";
@@ -326,6 +329,14 @@ export class DrizzleLinkRepository implements LinkRepository {
       .onConflictDoNothing({ target: [linkPayments.txHash, linkPayments.operationId] });
   }
 
+  async markPaidIfActive(id: string, paid: { txHash: string; payer: string; paidAmount: string }): Promise<boolean> {
+    const result = await this.db
+      .update(links)
+      .set({ status: "paid", ...paid, updatedAt: Date.now() })
+      .where(and(eq(links.id, id), eq(links.status, "active")));
+    return result.rowsAffected === 1;
+  }
+
   async paymentLedger(txHash: string): Promise<number | null> {
     const rows = await this.db
       .select({ ledger: linkPayments.ledger })
@@ -550,7 +561,7 @@ export class DrizzleRefundRepository implements RefundRepository {
 const OPEN_STATES: ProtectedOrderState[] = ["held", "accepted"];
 
 function rowToProtectedOrder(row: typeof protectedOrders.$inferSelect): ProtectedOrder {
-  const { assetCode, assetIssuer, duplicate: _duplicate, state, ...rest } = row;
+  const { assetCode, assetIssuer, duplicate: _duplicate, acceptWarnedAt: _warned, state, ...rest } = row;
   return { ...rest, state: state as ProtectedOrderState, asset: { code: assetCode, issuer: assetIssuer } };
 }
 
@@ -613,6 +624,15 @@ export class DrizzleProtectedOrderRepository implements ProtectedOrderRepository
     return rows.map(rowToProtectedOrder);
   }
 
+  async listAll(limit: number): Promise<ProtectedOrder[]> {
+    const rows = await this.db
+      .select()
+      .from(protectedOrders)
+      .orderBy(asc(protectedOrders.createdAt), asc(protectedOrders.orderId))
+      .limit(limit);
+    return rows.map(rowToProtectedOrder);
+  }
+
   async listOpen(): Promise<ProtectedOrder[]> {
     const rows = await this.db
       .select()
@@ -663,6 +683,69 @@ export class DrizzleProtectedOrderRepository implements ProtectedOrderRepository
     await this.db.update(protectedOrders).set({ linkId, duplicate }).where(eq(protectedOrders.orderId, orderId));
   }
 
+  async isDuplicate(orderId: string): Promise<boolean> {
+    const rows = await this.db
+      .select({ duplicate: protectedOrders.duplicate })
+      .from(protectedOrders)
+      .where(eq(protectedOrders.orderId, orderId))
+      .limit(1);
+    return rows[0]?.duplicate ?? false;
+  }
+
+  async listAcceptWarningDue(nowSecs: number, leadSecs: number, limit: number): Promise<ProtectedOrder[]> {
+    const rows = await this.db
+      .select()
+      .from(protectedOrders)
+      .where(
+        and(
+          eq(protectedOrders.state, "held"),
+          isNotNull(protectedOrders.linkId),
+          isNull(protectedOrders.acceptWarnedAt),
+          gte(protectedOrders.acceptDeadline, nowSecs),
+          lte(protectedOrders.acceptDeadline, nowSecs + leadSecs),
+          sql`${protectedOrders.acceptDeadline} - ${nowSecs} <= (${protectedOrders.acceptDeadline} - ${protectedOrders.paidAt}) / 2`,
+        ),
+      )
+      .orderBy(asc(protectedOrders.acceptDeadline), asc(protectedOrders.orderId))
+      .limit(limit);
+    return rows.map(rowToProtectedOrder);
+  }
+
+  async claimAcceptWarning(orderId: string): Promise<boolean> {
+    const result = await this.db
+      .update(protectedOrders)
+      .set({ acceptWarnedAt: Date.now() })
+      .where(and(eq(protectedOrders.orderId, orderId), isNull(protectedOrders.acceptWarnedAt)));
+    return result.rowsAffected === 1;
+  }
+
+  async releaseAcceptWarning(orderId: string): Promise<void> {
+    await this.db.update(protectedOrders).set({ acceptWarnedAt: null }).where(eq(protectedOrders.orderId, orderId));
+  }
+
+  async listPendingNotifications(limit: number): Promise<ProtectEvent[]> {
+    const rows = await this.db
+      .select({ event: protectedOrderEvents })
+      .from(protectedOrderEvents)
+      .innerJoin(protectedOrders, eq(protectedOrders.orderId, protectedOrderEvents.orderId))
+      .where(and(isNull(protectedOrderEvents.notifiedAt), isNotNull(protectedOrders.linkId)))
+      .orderBy(asc(protectedOrderEvents.eventId))
+      .limit(limit);
+    return rows.map((r) => rowToProtectEvent(r.event));
+  }
+
+  async claimNotification(eventId: string): Promise<boolean> {
+    const result = await this.db
+      .update(protectedOrderEvents)
+      .set({ notifiedAt: Date.now() })
+      .where(and(eq(protectedOrderEvents.eventId, eventId), isNull(protectedOrderEvents.notifiedAt)));
+    return result.rowsAffected === 1;
+  }
+
+  async releaseNotification(eventId: string): Promise<void> {
+    await this.db.update(protectedOrderEvents).set({ notifiedAt: null }).where(eq(protectedOrderEvents.eventId, eventId));
+  }
+
   async countMatchedBySeller(seller: string, contractId: string): Promise<number> {
     const rows = await this.db
       .select({ count: sql<number>`count(*)` })
@@ -697,6 +780,34 @@ export class DrizzleProtectedOrderRepository implements ProtectedOrderRepository
       .orderBy(desc(protectedOrderEvents.eventId))
       .limit(options.limit ?? 100);
     return rows.map((r) => rowToProtectEvent(r.event));
+  }
+}
+
+/** Prepared protected-payment transactions in libSQL (issue 4.76). */
+export class DrizzleProtectedPreparedTxRepository implements ProtectedPreparedTxRepository {
+  constructor(private readonly db: DB) {}
+
+  async create(tx: ProtectedPreparedTx): Promise<void> {
+    await this.db.insert(protectedPreparedTxs).values(tx);
+  }
+
+  async findById(id: string): Promise<ProtectedPreparedTx | null> {
+    const rows = await this.db.select().from(protectedPreparedTxs).where(eq(protectedPreparedTxs.id, id)).limit(1);
+    return (rows[0] as ProtectedPreparedTx | undefined) ?? null;
+  }
+
+  async findByOrderId(orderId: string, action: ProtectedPreparedTx["action"]): Promise<ProtectedPreparedTx | null> {
+    const rows = await this.db
+      .select()
+      .from(protectedPreparedTxs)
+      .where(and(eq(protectedPreparedTxs.orderId, orderId), eq(protectedPreparedTxs.action, action)))
+      .orderBy(desc(protectedPreparedTxs.createdAt))
+      .limit(1);
+    return (rows[0] as ProtectedPreparedTx | undefined) ?? null;
+  }
+
+  async setSubmitted(id: string, txHash: string): Promise<void> {
+    await this.db.update(protectedPreparedTxs).set({ submittedTxHash: txHash }).where(eq(protectedPreparedTxs.id, id));
   }
 }
 

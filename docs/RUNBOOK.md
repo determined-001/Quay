@@ -528,6 +528,23 @@ route — the pay half still runs live. For a manual run with accounts you
 already funded, pass `REFUND_PROBE_BUYER_SECRET` and
 `REFUND_PROBE_SELLER_SECRET` instead of the funder secret.
 
+### Protected payments go-live rule
+
+`PROTECTED_PAYMENTS_ENABLED` (API) and `NEXT_PUBLIC_PROTECTED_PAYMENTS_ENABLED`
+(web) stay **off** (`false`) on **every** deployment — including testnet staging,
+because the nightly probe (`#750` / `8.41`) starts its own API process with the
+flag on.
+
+A maintainer may flip the flag for a network **only when every gate below holds**,
+and **must flip both the API and web flags in the same deploy**:
+
+- [ ] API end-to-end test on testnet passes (`#699` / `4.94`)
+- [ ] Playwright tests pass (`#719` / `5.74` and `#720` / `5.75`)
+- [ ] Nightly protected-payments probe has passed on **7 consecutive nights** (`#750` / `8.41`)
+- [ ] Mainnet contract deployed with the **50 USDC** per-payment cap (`#646` / `9.24`)
+- [ ] `pnpm preflight:mainnet` passes (`#746` / `8.37`)
+- [ ] Owner's legal review is completed (`docs/decisions/0003-escrow-contract-after-attestation.md` / `#734`)
+
 ## Deploy
 
 Render deploys `apps/api` as a single Docker web service. The starter plan is
@@ -1241,3 +1258,18 @@ Per NDPA Section 38, notify:
 - [ ] Update `docs/PRIVACY.md` if data map changed
 - [ ] Conduct post-incident review within 14 days
 - [ ] Report to board/management per internal policy
+
+## Protected order reconciliation
+
+Not scheduled yet: the comparison exists (`services/protected-reconciliation.ts`), the script and
+daily job do not. The meaning of each status:
+
+| Status | Meaning | What to do |
+|---|---|---|
+| `matched` | Database and contract agree | Nothing |
+| `state_drift` | Different state | Re-read events from a ledger before the last applied one |
+| `amount_drift` | Amounts or deadlines differ | Re-read events; if still different, correct the row from `get_order` |
+| `party_drift` | Buyer or seller differs | Treat as serious: stop and check the contract ID and network first |
+| `missing_on_chain` | The contract has no such order | Check the contract ID; do not delete the row until explained |
+| `archived` | The entry's TTL expired | Not drift. Restore the entry before reading it |
+| `unverified` | The RPC call failed | Run again |

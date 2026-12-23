@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  checkProtectedPayments,
   CIRCLE_USDC_ISSUER_PUBNET,
   PUBNET_PASSPHRASE,
   checkAnchorToml,
@@ -530,5 +531,32 @@ describe("checkAnchorToml", () => {
       expect(byId(results, id)).toMatchObject({ ok: false, level: "warning" });
       expect(exitCodeFor(results)).toBe(0);
     });
+  });
+});
+
+describe("checkProtectedPayments", () => {
+  const contract = `C${"A".repeat(55)}`;
+  const env = {
+    PROTECTED_PAYMENTS_ENABLED: "true",
+    SOROBAN_RPC_URL: "https://rpc.example",
+    PROTECT_CONTRACT_ID: contract,
+  };
+
+  it("skips when the flag is off", () => {
+    expect(checkProtectedPayments({}, null).level).toBe("skipped");
+  });
+
+  it("passes only when the contract matches the deployment file", () => {
+    expect(checkProtectedPayments(env, { contractId: contract }).ok).toBe(true);
+    expect(checkProtectedPayments(env, { contractId: "other" }).ok).toBe(false);
+    expect(checkProtectedPayments(env, null).ok).toBe(false);
+  });
+
+  it.each([
+    { SOROBAN_RPC_URL: "" },
+    { PROTECT_CONTRACT_ID: "G123" },
+    { SOROBAN_RPC_URL: "https://soroban-testnet.stellar.org" },
+  ])("fails on %o", (over) => {
+    expect(checkProtectedPayments({ ...env, ...over }, { contractId: contract }).ok).toBe(false);
   });
 });

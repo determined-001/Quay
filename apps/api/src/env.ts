@@ -278,6 +278,7 @@ export const env = {
   // Tighter buckets for expensive routes (link creation, cash-out).
   rateLimitStrictWindowMs: num("RATE_LIMIT_STRICT_WINDOW_MS", 60000),
   rateLimitStrictMax: num("RATE_LIMIT_STRICT_MAX", 20),
+  protectPrepareMaxPerLink: num("PROTECT_PREPARE_MAX_PER_LINK", 30),
   // Number of trusted reverse-proxy hops in front of this instance. Determines
   // which x-forwarded-for entry (from the right) is treated as the real client IP.
   // Default 1 in production (Render's own edge proxy), 0 locally where nothing
@@ -419,6 +420,13 @@ export const env = {
   // Protected payments (issues 4.85 / 8.39). Off unless explicitly switched
   // on: "1" or "true". /ready reports the protect watcher's lag only when
   // this is on; the fields never change readiness `ok`.
+  // The quay-protect contract the event watcher follows, how often it polls,
+  // and the Soroban RPC it reads from (testnet has a public default).
+  protectContractId: process.env.PROTECT_CONTRACT_ID?.trim() || undefined,
+  protectPollMs: num("PROTECT_POLL_MS", 6000),
+  // How long before a held order's accept deadline the seller is warned (4.92).
+  protectAcceptWarningSecs: num("PROTECT_ACCEPT_WARNING_SECS", 21_600),
+  sorobanRpcUrl: process.env.SOROBAN_RPC_URL?.trim() || undefined,
   protectedPaymentsEnabled:
     process.env.PROTECTED_PAYMENTS_ENABLED === "1" || process.env.PROTECTED_PAYMENTS_ENABLED === "true",
   // Which assets a buyer may pay a link with through a path payment (issue

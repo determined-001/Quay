@@ -16,18 +16,26 @@ graph LR
     core["@checkout/core<br/>(domain — no chain SDK)"]
     stellar["@checkout/stellar<br/>(RailPort + WatcherPort)"]
     offramp["@checkout/offramp<br/>(OffRampPort)"]
+    soroban["@checkout/soroban<br/>(quay-protect client bindings)"]
   end
   subgraph apps
     api["@checkout/api<br/>(Hono + Drizzle + worker)"]
     web["@checkout/web<br/>(Next.js dashboard + checkout)"]
   end
+  contract["quay-protect contract<br/>(Soroban escrow, no admin)"]
+  rpc["Soroban RPC"]
+  wallet["Browser wallet"]
 
   stellar --> core
   offramp --> core
+  soroban --> core
   api --> core
   api --> stellar
   api --> offramp
+  api --> soroban
+  api --> rpc
   web --> core
+  wallet --> contract
 
   style core fill:#2d6a4f,color:#fff
 ```
@@ -60,6 +68,8 @@ graph LR
   `WatcherLoop`, then Hono routes call `LinkService`. This is the *only* place all three
   ports get instantiated together — which is exactly why reading it feels like reading the
   whole system, and exactly why this doc exists so you don't have to.
+- **`packages/soroban`** (`@checkout/soroban`) — generated TypeScript bindings for `quay-protect`, an event reader and an order reader. Transaction builders are planned (`#642`).
+- **`quay-protect` contract** (`contracts/quay-protect/`, deployed on testnet, not audited) — immutable, admin-free Soroban contract holding protected USDC payments until seller accept, refund, reclaim, confirm, or release.
 - **`apps/web`** — depends only on `@checkout/core` (for shared types) and the API's HTTP
   surface (`lib/api.ts`). It never touches `packages/stellar` or `packages/offramp` — the
   dashboard and checkout page are thin clients over `docs/API.md`.
@@ -308,6 +318,51 @@ anchor's `protocol` setting (`OFFRAMP_PROTOCOL` seeds it; `auto` reads the ancho
 prefers SEP-6), while `status()` follows the job (a SEP-24 job id carries a `#sep24` marker on its stored
 `anchor`), so flipping the preference never strands an in-flight withdrawal. See
 [`docs/decisions/0001-sep6-vs-sep24.md`](decisions/0001-sep6-vs-sep24.md).
+
+---
+
+### 5. Protected payment
+
+The contract, the event watcher and the read side exist. The prepare and submit steps below are planned: the API has no route for them yet.
+
+Quay never signs a protected payment call: the API builds and simulates an unsigned Soroban transaction, and the buyer's or seller's wallet signs it directly.
+
+```mermaid
+sequenceDiagram
+  participant Buyer as Buyer Wallet
+  participant Web as @checkout/web
+  participant API as @checkout/api
+  participant RPC as Soroban RPC
+  participant Contract as quay-protect
+  participant Seller as Seller Wallet
+
+  Buyer->>Web: Click "Pay protected"
+  Web->>API: Prepare pay call
+  API->>RPC: Simulate unsigned pay()
+  RPC-->>API: Simulation + resource fee
+  API-->>Web: Unsigned XDR
+  Web->>Buyer: Request signature
+  Buyer-->>Web: Signed XDR (only signer)
+  Web->>API: Submit signed XDR
+  API->>RPC: Broadcast tx
+  RPC->>Contract: Execute pay() — state: Held
+  RPC-->>API: paid event (watcher cursor)
+
+  Seller->>Web: Accept order
+  Web->>API: Prepare accept()
+  API-->>Web: Unsigned XDR
+  Seller-->>Web: Signed XDR (only signer)
+  Web->>API: Submit signed XDR
+  API->>RPC: Broadcast tx -> state: Accepted
+
+  alt Buyer confirms early or release window elapses
+    Buyer->>Contract: confirm() (buyer signs) OR release() (permissionless)
+    Contract-->>Seller: Transfer remaining USDC -> state: Released
+  else Accept deadline passes with no accept
+    Buyer->>Contract: reclaim() (permissionless, no signer key required)
+    Contract-->>Buyer: Transfer remaining USDC -> state: Reclaimed
+  end
+```
 
 ---
 

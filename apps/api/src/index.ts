@@ -26,6 +26,9 @@ import { requestContext } from "./request-context";
 import { buildAuthMiddleware, apiKeyRateLimitKey } from "./middleware/auth";
 import { installErrorHandler } from "./error-handler";
 import { startRefundPoller } from "./worker/watcher-loop";
+import { sellerRoutes } from "./routes/sellers";
+import { sellerRecordLimit } from "./middleware/protect-rate-limit";
+import { startProtectWatcher } from "./worker/protect-watcher";
 import { buildReadyPayload } from "./ready";
 
 const SHUTDOWN_TIMEOUT_MS = env.shutdownTimeoutMs;
@@ -200,6 +203,29 @@ async function main(): Promise<void> {
   app.use("/r/*", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"] }));
   app.route("/r", publicRoutes(container));
 
+  // Public seller record (4.81), with its own per-IP bucket (4.90) so reading
+  // records can never use up the sign-in and link-creation budget.
+  if (container.sellerRecords && env.protectContractId) {
+    app.use(
+      "/sellers/*",
+      sellerRecordLimit({
+        windowMs: env.rateLimitWindowMs,
+        max: env.rateLimitMax,
+        store: rateLimitStore,
+        trustProxyHops: env.trustProxyHops,
+      }),
+    );
+    app.route(
+      "/sellers",
+      sellerRoutes({
+        store: container.sellerRecords,
+        network: container.config.network,
+        contractId: env.protectContractId,
+        enabled: env.protectedPaymentsEnabled,
+      }),
+    );
+  }
+
   // API-key management (issue #40). Requires a session or an API key that
   // carries `api-keys:manage` — an unauthenticated caller gets a 401, and a
   // key without the scope gets a 403, so no one can mint keys by default.
@@ -272,6 +298,12 @@ async function main(): Promise<void> {
     logger,
   });
 
+  // Contract events for protected orders (4.73): off unless the flag is on and a
+  // contract is configured, and never in e2e mode.
+  const stopProtectWatcher = container.protectWatcher
+    ? startProtectWatcher(container.protectWatcher, env.protectPollMs, { enabled: !env.e2eTestMode, logger })
+    : () => {};
+
   let server: ReturnType<typeof serve> | undefined = serve({ fetch: app.fetch, port: env.apiPort }, (info) => {
     logger.info(
       {
@@ -285,6 +317,13 @@ async function main(): Promise<void> {
       `listening on http://localhost:${info.port}`,
     );
   });
+
+  if (env.protectedPaymentsEnabled && env.network === "public") {
+    logger.warn(
+      { event: "protect.mainnet_unaudited" },
+      "protected payments are on: buyer funds are held by an unaudited mainnet contract (capped at 50 USDC)",
+    );
+  }
 
   // Graceful shutdown: stop accepting new connections, let in-flight HTTP
   // requests finish, then stop the watcher/poller. A hard deadline guards
@@ -306,6 +345,7 @@ async function main(): Promise<void> {
       void (async () => {
         try {
           stopRefundPoller();
+          stopProtectWatcher();
           await container.stop();
         } catch (err) {
           logger.warn({ event: "api.shutdown.stop_failed", err }, "container stop failed during shutdown");
