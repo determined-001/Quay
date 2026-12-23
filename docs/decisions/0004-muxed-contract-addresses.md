@@ -1,4 +1,4 @@
-# 0003: muxed contract (`W`) addresses
+# 0004: muxed contract (`W`) addresses
 
 ## Status
 
