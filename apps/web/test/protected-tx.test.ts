@@ -142,4 +142,32 @@ describe("checkPreparedContractCall", () => {
       ),
     ).toBe("operations");
   });
+
+  it("checks the order id and refund amount of the other calls", async () => {
+    const xdr = (fn: string, ...args: ReturnType<typeof nativeToScVal>[]) => ({
+      networkPassphrase: NETWORK_PASSPHRASE,
+      xdr: new TransactionBuilder(new Account(BUYER, "1"), { fee: "1000", networkPassphrase: NETWORK_PASSPHRASE })
+        .addOperation(new Contract(CONTRACT).call(fn, ...args))
+        .setTimeout(60)
+        .build()
+        .toXDR(),
+    });
+    const id = nativeToScVal(hexToBytes(ORDER_ID_HEX), { type: "bytes" });
+    const base = { source: BUYER, contractId: CONTRACT };
+    const reclaim = { ...base, functionName: "reclaim" };
+    expect(await checkPreparedContractCall(xdr("reclaim", id), { ...reclaim, orderId: ORDER_ID_HEX })).toBeNull();
+    expect(await checkPreparedContractCall(xdr("reclaim", id), { ...reclaim, orderId: "cd".repeat(32) })).toBe("orderId");
+    expect(await checkPreparedContractCall(xdr("reclaim", id), reclaim)).toBe("orderId");
+
+    const refund = { ...base, functionName: "refund", orderId: ORDER_ID_HEX, amountStroops: 5n };
+    const five = nativeToScVal(5n, { type: "i128" });
+    const six = nativeToScVal(6n, { type: "i128" });
+    expect(await checkPreparedContractCall(xdr("refund", id, five), refund)).toBeNull();
+    expect(await checkPreparedContractCall(xdr("refund", id, six), refund)).toBe("amount");
+  });
+
+  it("refuses a pay call with nothing to compare it to", async () => {
+    const prepared = { xdr: buildPayXdr(), networkPassphrase: NETWORK_PASSPHRASE };
+    expect(await checkPreparedContractCall(prepared, { ...EXPECTED, payArgs: undefined })).toBe("arguments");
+  });
 });

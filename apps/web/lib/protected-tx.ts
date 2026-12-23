@@ -28,11 +28,20 @@ export interface ExpectedContractCall {
   contractId: string;
   /** Expected contract function name (`pay`, `accept`, `refund`, `reclaim`, `confirm`, `release`). */
   functionName: string;
-  /** Required argument checks when `functionName === "pay"`. */
+  /** Required when `functionName === "pay"`. */
   payArgs?: ExpectedPayArgs;
+  /** Required for every other function: the order the user is acting on. */
+  orderId?: string;
+  /** Required for `refund`, in stroops. */
+  amountStroops?: bigint | string;
   /** Optional override for tests. Defaults to `NETWORK_PASSPHRASE`. */
   networkPassphrase?: string;
 }
+
+/** 10 XLM: far above any real `quay-protect` call, so a padded fee is never signed. */
+export const MAX_FEE_STROOPS = 100_000_000n;
+
+const ORDER_ONLY = new Set(["accept", "confirm", "reclaim", "release"]);
 
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
@@ -57,6 +66,7 @@ export async function checkPreparedContractCall(
     const tx = TransactionBuilder.fromXDR(prepared.xdr, passphrase);
     if (!(tx instanceof Transaction)) return "transaction type";
     if (tx.source !== expected.source) return "source account";
+    if (BigInt(tx.fee) > MAX_FEE_STROOPS) return "fee";
 
     const [op, ...rest] = tx.operations;
     if (!op || rest.length > 0 || op.type !== "invokeHostFunction") return "operations";
@@ -75,29 +85,34 @@ export async function checkPreparedContractCall(
     const fnName = invoke.functionName().toString();
     if (fnName !== expected.functionName) return "function";
 
-    if (expected.functionName === "pay" && expected.payArgs) {
-      const args = invoke.args();
-      if (args.length !== 6) return "arguments";
+    const args = invoke.args();
+    const sameOrder = (value: unknown, orderId: string) => {
+      const native: unknown = value;
+      const hex = native instanceof Uint8Array ? bytesToHex(native) : String(native);
+      return hex.toLowerCase() === orderId.toLowerCase();
+    };
 
-      const buyer = scValToNative(args[0]!);
-      if (buyer !== expected.payArgs.buyer) return "buyer";
-
-      const seller = scValToNative(args[1]!);
-      if (seller !== expected.payArgs.seller) return "seller";
-
-      const rawOrderId = scValToNative(args[2]!);
-      const orderIdHex = rawOrderId instanceof Uint8Array ? bytesToHex(rawOrderId) : String(rawOrderId);
-      if (orderIdHex.toLowerCase() !== expected.payArgs.orderId.toLowerCase()) return "orderId";
-
-      const amount = BigInt(scValToNative(args[3]!));
-      if (amount !== BigInt(expected.payArgs.amountStroops)) return "amount";
-
-      const acceptSecs = BigInt(scValToNative(args[4]!));
-      if (acceptSecs !== BigInt(expected.payArgs.acceptSecs)) return "acceptSecs";
-
-      const releaseSecs = BigInt(scValToNative(args[5]!));
-      if (releaseSecs !== BigInt(expected.payArgs.releaseSecs)) return "releaseSecs";
+    // Every argument is compared; a call this file cannot fully check is refused.
+    if (expected.functionName !== "pay") {
+      const isRefund = expected.functionName === "refund";
+      if (!isRefund && !ORDER_ONLY.has(expected.functionName)) return "function";
+      if (args.length !== (isRefund ? 2 : 1)) return "arguments";
+      if (!expected.orderId || !sameOrder(scValToNative(args[0]!), expected.orderId)) return "orderId";
+      if (isRefund) {
+        if (expected.amountStroops === undefined) return "amount";
+        if (BigInt(scValToNative(args[1]!)) !== BigInt(expected.amountStroops)) return "amount";
+      }
+      return null;
     }
+
+    if (!expected.payArgs || args.length !== 6) return "arguments";
+    const pay = expected.payArgs;
+    if (scValToNative(args[0]!) !== pay.buyer) return "buyer";
+    if (scValToNative(args[1]!) !== pay.seller) return "seller";
+    if (!sameOrder(scValToNative(args[2]!), pay.orderId)) return "orderId";
+    if (BigInt(scValToNative(args[3]!)) !== BigInt(pay.amountStroops)) return "amount";
+    if (BigInt(scValToNative(args[4]!)) !== BigInt(pay.acceptSecs)) return "acceptSecs";
+    if (BigInt(scValToNative(args[5]!)) !== BigInt(pay.releaseSecs)) return "releaseSecs";
 
     return null;
   } catch {
