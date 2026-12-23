@@ -81,3 +81,22 @@ services:
       # changes on every restart and any wallet that cached it breaks.
       - key: SERVER_SIGNING_SECRET
         sync: false
+      # Protected payments (issues 4.85, 4.86, 8.32, 8.40).
+      # Staging stays OFF: the nightly probe (8.41) runs its own API process.
+      - key: PROTECTED_PAYMENTS_ENABLED
+        value: "false"
+      # SDF's free testnet Soroban RPC.
+      - key: SOROBAN_RPC_URL
+        value: https://soroban-testnet.stellar.org
+      # Optional archive RPC for backfill after long watcher downtime (2.21).
+      # - key: SOROBAN_RPC_ARCHIVE_URL
+      #   sync: false
+      # Contract ID is public. Populate PROTECT_CONTRACT_ID and
+      # PROTECT_START_LEDGER from deployments/testnet.json once 9.23 deploys it;
+      # testnet resets require redeploying and updating both.
+      # - key: PROTECT_CONTRACT_ID
+      #   value: C...
+      # - key: PROTECT_START_LEDGER
+      #   value: "0"
+      # Tuning vars: defaults apply (PROTECT_POLL_MS, PROTECT_PREPARE_MAX_PER_LINK,
+      # PROTECT_ACCEPT_WARNING_SECS).

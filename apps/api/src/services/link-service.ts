@@ -46,6 +46,9 @@ import {
   type OffRampTelemetryRepository,
   type OffRampTelemetryRow,
   type WithdrawTransfer,
+  canCashOut,
+  hasOpenProtectedOrder,
+  type ProtectedOrderRepository,
 } from "@checkout/core";
 import {
   AnchorCapabilityError,
@@ -508,6 +511,8 @@ export class LinkService {
 
   constructor(
     private readonly deps: {
+      /** Orders per link, so money the contract still holds is not expired (1.27). */
+      protectedOrders?: ProtectedOrderRepository;
       links: LinkRepository;
       sellers: SellerRepository;
       webhooks: WebhookRepository;
@@ -1445,6 +1450,11 @@ export class LinkService {
     for (const link of all) {
       if (link.expiresAt === null || link.expiresAt >= now) continue;
       if (!canTransition(link.status, "expired")) continue; // defense in depth
+      // The contract may still release this money to the seller, and `expired`
+      // is terminal (1.27): wait until the order closes.
+      if (link.protection && this.deps.protectedOrders) {
+        if (hasOpenProtectedOrder(await this.deps.protectedOrders.listByLink(link.id))) continue;
+      }
       link.status = "expired";
       await this.deps.links.save(link);
       await this.fireWebhook(link, "link.expired", { expiresAt: link.expiresAt });
@@ -1602,6 +1612,7 @@ export class LinkService {
     const baseLog = (opts.logger ?? this.deps.logger!);
     const link = await this.deps.links.findById(linkId);
     if (!link) throw new HttpError(404, "Link not found");
+    if (!canCashOut(link)) throw new HttpError(409, "protected_funds_not_released");
     assertCanCashOut(link);
     const child = baseLog.child({ linkId: link.id });
     const previousJobId = await this.assertPreviousWithdrawalTerminal(link);
