@@ -43,6 +43,9 @@ default.
 | `METRICS_TOKEN` | optional | Auto-generated per boot and printed once, so `/metrics` scraping breaks on each restart |
 | `REDIS_URL` | more than one instance | See the scaling note below |
 | `SINGLE_INSTANCE` | public network with no `REDIS_URL` | `true` asserts this deploy runs one instance. Boot fails without either. |
+| `PROTECT_CONTRACT_ID` | `PROTECTED_PAYMENTS_ENABLED=true` | The API cannot build or simulate `quay-protect` calls or watch order events |
+| `SOROBAN_RPC_URL` | `PROTECTED_PAYMENTS_ENABLED=true` | No Soroban RPC endpoint to simulate calls or fetch contract events |
+| `PROTECT_START_LEDGER` | `PROTECTED_PAYMENTS_ENABLED=true` | The event watcher has no starting ledger cursor on first boot |
 
 Generate each 32-byte hex key with:
 
