@@ -14,12 +14,14 @@
     "db:check": "node scripts/check-migrations.mjs",
     "typecheck": "tsc -p tsconfig.json",
     "reconcile": "tsx scripts/reconcile.ts",
+    "reconcile:protected": "tsx scripts/reconcile-protected.ts",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@checkout/core": "workspace:*",
     "@checkout/offramp": "workspace:*",
+    "@checkout/soroban": "workspace:*",
     "@checkout/stellar": "workspace:*",
     "@hono/node-server": "2.1.0",
     "@libsql/client": "0.17.4",

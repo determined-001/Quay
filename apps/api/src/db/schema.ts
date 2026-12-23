@@ -135,6 +135,96 @@ export const refunds = sqliteTable("refunds", {
   uniqueIndex("refunds_tx_hash_unique").on(table.txHash),
 ]);
 
+/**
+ * A protected order (issue 1.15, 4.71). A protected payment lives in the
+ * `quay-protect` contract, which is the source of truth; the API mirrors it
+ * here so it can answer the dashboard, the receipt, webhooks and the public
+ * seller record without asking Soroban RPC on every request.
+ * One column per field of the `ProtectedOrder` model.
+ */
+export const protectedOrders = sqliteTable("protected_orders", {
+  orderId: text("order_id").primaryKey(),
+  contractId: text("contract_id").notNull(),
+  /** Set by the 4.73 worker only when the order was prepared for this link
+   *  and its seller, amount and asset match. Orders made directly on the
+   *  contract are stored with link_id null and are not counted in the
+   *  seller record. */
+  linkId: text("link_id"),
+  /** A second matched order on a link that already has one (4.73). */
+  duplicate: integer("duplicate", { mode: "boolean" }).notNull().default(false),
+  seller: text("seller").notNull(),
+  buyer: text("buyer").notNull(),
+  assetCode: text("asset_code").notNull(),
+  assetIssuer: text("asset_issuer"),
+  amount: text("amount").notNull(),
+  remaining: text("remaining").notNull(),
+  refundedTotal: text("refunded_total").notNull(),
+  releasedAmount: text("released_amount").notNull(),
+  reclaimedAmount: text("reclaimed_amount").notNull(),
+  state: text("state").notNull(),
+  /** Ledger seconds, the clock the contract reads. */
+  paidAt: integer("paid_at").notNull(),
+  acceptDeadline: integer("accept_deadline").notNull(),
+  releaseSecs: integer("release_secs"),
+  acceptedAt: integer("accepted_at"),
+  releaseAt: integer("release_at"),
+  closedAt: integer("closed_at"),
+  /** When the seller was warned that the accept deadline is near (4.92), epoch ms. */
+  acceptWarnedAt: integer("accept_warned_at"),
+  lastEventId: text("last_event_id").notNull(),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+}, (table) => [
+  index("protected_orders_seller_state_idx").on(table.seller, table.state),
+  index("protected_orders_link_id_idx").on(table.linkId),
+  index("protected_orders_state_accept_deadline_idx").on(table.state, table.acceptDeadline),
+]);
+
+/**
+ * Append-only record of contract events (RPC getEvents), one row per event.
+ * RPC event ids are zero-padded, so comparing them as strings follows ledger order.
+ * Never updated, only inserted; used by the worker (4.73) to mirror the
+ * contract state.
+ */
+export const protectedOrderEvents = sqliteTable("protected_order_events", {
+  eventId: text("event_id").primaryKey(),
+  contractId: text("contract_id").notNull(),
+  orderId: text("order_id").notNull(),
+  kind: text("kind").notNull(),
+  seller: text("seller").notNull(),
+  buyer: text("buyer").notNull(),
+  amount: text("amount").notNull(),
+  remaining: text("remaining").notNull(),
+  acceptDeadline: integer("accept_deadline"),
+  releaseAt: integer("release_at"),
+  txHash: text("tx_hash").notNull(),
+  ledger: integer("ledger").notNull(),
+  ledgerClosedAt: integer("ledger_closed_at").notNull(),
+  notifiedAt: integer("notified_at"),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  index("protected_order_events_seller_kind_ledger_idx").on(table.seller, table.kind, table.ledger),
+  index("protected_order_events_order_id_idx").on(table.orderId),
+  index("protected_order_events_notified_at_idx").on(table.notifiedAt),
+]);
+
+/** Transactions prepared for a wallet to sign (4.76). A `pay` row is how the
+ *  worker knows which link an on-chain order belongs to. */
+export const protectedPreparedTxs = sqliteTable("protected_prepared_txs", {
+  id: text("id").primaryKey(),
+  linkId: text("link_id").notNull(),
+  orderId: text("order_id").notNull(),
+  action: text("action").notNull(),
+  source: text("source").notNull(),
+  amount: text("amount"),
+  unsignedTxHash: text("unsigned_tx_hash").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  submittedTxHash: text("submitted_tx_hash"),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  index("protected_prepared_txs_order_id_idx").on(table.orderId, table.action),
+]);
+
 export const webhooks = sqliteTable("webhooks", {
   id: text("id").primaryKey(),
   sellerId: text("seller_id").notNull(),
@@ -321,6 +411,14 @@ export const anchorSessions = sqliteTable("anchor_sessions", {
 export const watcherCursors = sqliteTable("watcher_cursors", {
   account: text("account").primaryKey(),
   cursor: text("cursor").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const contractEventCursors = sqliteTable("contract_event_cursors", {
+  contractId: text("contract_id").primaryKey(),
+  cursor: text("cursor").notNull(),
+  lastLedger: integer("last_ledger").notNull(),
+  lastLedgerClosedAt: integer("last_ledger_closed_at").notNull(),
   updatedAt: integer("updated_at").notNull(),
 });
 
