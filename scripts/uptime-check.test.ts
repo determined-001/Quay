@@ -1,12 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it, vi } from "vitest";
 import {
   activeEnvironments,
   buildEnvironments,
   buildTargets,
   checkApiHealth,
   checkAuthProbe,
+  checkProtect,
   checkSyntheticLink,
   evaluateTarget,
+  NotConfiguredError,
   pruneStaleTargets,
   recordResult,
   renderStatusMd,
@@ -108,7 +113,7 @@ describe("buildTargets", () => {
       UPTIME_TESTNET_WEB_URL: "https://testnet-web.example",
     });
     const ids = buildTargets(environments).map((t) => t.id);
-    expect(ids).toEqual(["api", "web", "synthetic"]);
+    expect(ids).toEqual(["api", "protect", "web", "synthetic"]);
   });
 
   it("mainnet's target ids are prefixed and never collide with testnet's", () => {
@@ -122,9 +127,11 @@ describe("buildTargets", () => {
     const ids = buildTargets(environments).map((t) => t.id);
     expect(ids).toEqual([
       "api",
+      "protect",
       "web",
       "synthetic",
       "mainnet-api",
+      "mainnet-protect",
       "mainnet-web",
       "mainnet-synthetic",
       "mainnet-synthetic-write",
@@ -136,12 +143,27 @@ describe("buildTargets", () => {
       .filter((t) => t.env.id === "mainnet")
       .map((t) => t.id);
     // No web URL, no write check — but the read probe is not optional.
-    expect(withoutWrite).toEqual(["mainnet-api", "mainnet-synthetic"]);
+    expect(withoutWrite).toEqual(["mainnet-api", "mainnet-protect", "mainnet-synthetic"]);
   });
 
   it("names the read probe as an authenticated read, so a status page cannot confuse it with the write check", () => {
     const targets = buildTargets(buildEnvironments({ UPTIME_MAINNET_API_URL: "https://mainnet.example" }));
     expect(targets.find((t) => t.id === "mainnet-synthetic")?.kind).toBe("Authenticated read (synthetic)");
+  });
+
+  it("adds a protect target per environment, named so the status page cannot confuse it with API liveness", () => {
+    const targets = buildTargets(
+      buildEnvironments({
+        UPTIME_TESTNET_API_URL: "https://testnet.example",
+        UPTIME_MAINNET_API_URL: "https://mainnet.example",
+      }),
+    );
+    expect(targets.find((t) => t.id === "protect")?.kind).toBe("Protected payments (RPC + watcher)");
+    expect(targets.find((t) => t.id === "mainnet-protect")?.kind).toBe("Protected payments (RPC + watcher)");
+    expect(targets.find((t) => t.id === "protect")?.label).toBe("Testnet — Protected payments (RPC + watcher)");
+    expect(targets.find((t) => t.id === "mainnet-protect")?.label).toBe(
+      "Mainnet — Protected payments (RPC + watcher)",
+    );
   });
 
   it("labels every target with its environment, so an issue title can never be ambiguous about which one", () => {
@@ -483,5 +505,124 @@ describe("old testnet rows age out (issue 8.26)", () => {
     pruneStaleTargets(state, now);
 
     expect(Object.keys(state.targets)).toEqual(["web", "mainnet-api"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+//  Protected payments RPC + watcher (issue 8.39)
+// ---------------------------------------------------------------------------
+
+describe("checkProtect (issue 8.39)", () => {
+  const API = "https://api.example.com";
+  const NOW = Date.parse("2026-12-22T20:00:00.000Z");
+
+  function protectFetch(opts: {
+    health?: unknown;
+    ready?: unknown;
+    healthStatus?: number;
+    readyStatus?: number;
+  }) {
+    return async (url: string) => {
+      if (String(url).endsWith("/health")) {
+        return jsonResponse(opts.healthStatus ?? 200, opts.health ?? { ok: true });
+      }
+      if (String(url).endsWith("/ready")) {
+        return jsonResponse(opts.readyStatus ?? 200, opts.ready ?? { ok: true, metrics: {} });
+      }
+      throw new Error(`unexpected url ${url}`);
+    };
+  }
+
+  it("throws NotConfiguredError when protected payments are off, and records nothing", async () => {
+    const fakeFetch = protectFetch({ health: { ok: true } });
+    await expect(checkProtect(API, fakeFetch, {}, NOW)).rejects.toBeInstanceOf(NotConfiguredError);
+    await expect(checkProtect(API, fakeFetch, {}, NOW)).rejects.toThrow(/not configured/);
+
+    const environments = buildEnvironments({ UPTIME_TESTNET_API_URL: API });
+    const target = {
+      ...buildTargets(environments).find((t) => t.id === "protect")!,
+      check: () => checkProtect(API, fakeFetch, {}, NOW),
+    };
+    const result = await evaluateTarget(target);
+    expect(result.outcome).toBe("not-configured");
+    expect(result.message).toMatch(/not configured/);
+
+    const state: { targets: Record<string, unknown> } = { targets: {} };
+    expect(state.targets.protect).toBeUndefined();
+    expect(renderStatusMd(state, environments)).not.toContain("Protected payments");
+  });
+
+  it("fails when the RPC health field is not ok", async () => {
+    const fakeFetch = protectFetch({
+      health: { ok: true, soroban: { ok: false, error: "timeout" } },
+    });
+    await expect(checkProtect(API, fakeFetch, {}, NOW)).rejects.toThrow(/soroban RPC is not ok/);
+  });
+
+  it("fails when protectWatcherLagSeconds is above UPTIME_PROTECT_MAX_LAG_SECONDS", async () => {
+    const fakeFetch = protectFetch({
+      health: { ok: true, soroban: { ok: true } },
+      ready: {
+        ok: true,
+        metrics: {
+          protectWatcherLagSeconds: 901,
+          protectWatcherLastLedger: 10,
+          protectWatcherStartedAt: "2026-12-22T19:00:00.000Z",
+        },
+      },
+    });
+    await expect(checkProtect(API, fakeFetch, { UPTIME_PROTECT_MAX_LAG_SECONDS: "900" }, NOW)).rejects.toThrow(
+      /lag 901s is above/,
+    );
+  });
+
+  it("passes lag over the limit when protectWatcherStartedAt is less than 5 minutes ago, and logs why", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const fakeFetch = protectFetch({
+      health: { ok: true, soroban: { ok: true } },
+      ready: {
+        ok: true,
+        metrics: {
+          protectWatcherLagSeconds: 1200,
+          protectWatcherLastLedger: 10,
+          protectWatcherStartedAt: "2026-12-22T19:57:00.000Z",
+        },
+      },
+    });
+
+    await expect(checkProtect(API, fakeFetch, {}, NOW)).resolves.toBeUndefined();
+    expect(log.mock.calls.some((args) => String(args[0]).includes("5-minute startup grace window"))).toBe(true);
+    log.mockRestore();
+  });
+
+  it("passes when RPC is healthy and lag is within the limit", async () => {
+    const fakeFetch = protectFetch({
+      health: { ok: true, soroban: { ok: true, latestLedger: 100 } },
+      ready: {
+        ok: true,
+        metrics: {
+          protectWatcherLagSeconds: 12,
+          protectWatcherLastLedger: 99,
+          protectWatcherStartedAt: "2026-12-22T18:00:00.000Z",
+        },
+      },
+    });
+    await expect(checkProtect(API, fakeFetch, {}, NOW)).resolves.toBeUndefined();
+  });
+
+  it("renders the protect target in docs/STATUS.md and does not add a README badge", () => {
+    const environments = buildEnvironments({ UPTIME_TESTNET_API_URL: "https://testnet.example" });
+    const state = { targets: {} };
+    recordResult(state, "protect", true, null);
+
+    const md = renderStatusMd(state, environments);
+    expect(md).toContain("### Protected payments (RPC + watcher)");
+    expect(md).toContain("🟢 up");
+
+    const readme = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "..", "README.md"), "utf8");
+    expect(readme).not.toMatch(/uptime-badge-(mainnet-)?protect/);
+    expect(readme).toContain("uptime-badge-mainnet-api.json");
+    expect(readme).toContain("uptime-badge-mainnet-web.json");
+    expect(readme).toContain("uptime-badge-mainnet-synthetic.json");
   });
 });
