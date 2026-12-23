@@ -318,6 +318,13 @@ async function main(): Promise<void> {
     );
   });
 
+  if (env.protectedPaymentsEnabled && env.network === "public") {
+    logger.warn(
+      { event: "protect.mainnet_unaudited" },
+      "protected payments are on: buyer funds are held by an unaudited mainnet contract (capped at 50 USDC)",
+    );
+  }
+
   // Graceful shutdown: stop accepting new connections, let in-flight HTTP
   // requests finish, then stop the watcher/poller. A hard deadline guards
   // against a connection that never closes (e.g. a stuck keep-alive) so the
