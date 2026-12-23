@@ -36,6 +36,12 @@ export interface TimelineEvent {
     | "refund_sent"
     | "refund_confirmed"
     | "refund_failed"
+    | "protected_held"
+    | "protected_accepted"
+    | "protected_refunded"
+    | "protected_reclaimed"
+    | "protected_confirmed"
+    | "protected_released"
     | "webhook_attempt";
   label: string;
   detail?: string;
@@ -43,13 +49,61 @@ export interface TimelineEvent {
   pollStatus?: OfframpPollStatus | null;
 }
 
+export type ProtectedEventKind =
+  | "held"
+  | "accepted"
+  | "refunded"
+  | "reclaimed"
+  | "confirmed"
+  | "released";
+
+export interface ProtectedTimelineEvent {
+  id: string;
+  kind: ProtectedEventKind;
+  /** Ledger close time in unix seconds or epoch ms. */
+  ledgerCloseTime: number;
+  txHash: string;
+  amount?: string | null;
+  assetCode?: string | null;
+  /** True when a refund closes the order in full (uses `dot--settled`). */
+  fullyRefunded?: boolean;
+}
+
+const PROTECTED_EVENT_TYPES: Record<ProtectedEventKind, TimelineEvent["type"]> = {
+  held: "protected_held",
+  accepted: "protected_accepted",
+  refunded: "protected_refunded",
+  reclaimed: "protected_reclaimed",
+  confirmed: "protected_confirmed",
+  released: "protected_released",
+};
+
+function protectedEventLabel(ev: ProtectedTimelineEvent): string {
+  switch (ev.kind) {
+    case "held":
+      return "Buyer's payment held by the contract";
+    case "accepted":
+      return "Accepted by you";
+    case "refunded":
+      return `Refunded ${ev.amount ?? "0"} ${ev.assetCode ?? "USDC"}`;
+    case "reclaimed":
+      return "Taken back by the buyer";
+    case "confirmed":
+      return "Confirmed by the buyer";
+    case "released":
+      return "Released to you";
+  }
+}
+
 export function buildTimeline(
   link: PaymentLink,
   deliveries: WebhookDelivery[],
   offrampPoll?: OfframpPollStatus | null,
   refunds: Refund[] = [],
+  protectedEvents: ProtectedTimelineEvent[] = [],
 ): TimelineEvent[] {
   const events: TimelineEvent[] = [];
+  const hasProtectedHeld = protectedEvents.some((ev) => ev.kind === "held");
 
   // Created
   events.push({
@@ -61,7 +115,9 @@ export function buildTimeline(
   });
 
   // Paid / underpaid
-  if (link.txHash && link.paidAmount) {
+  // For a protected link, the generic `paid` event and `protected_held` describe
+  // the same transaction; drop the generic one when `protected_held` exists.
+  if (link.txHash && link.paidAmount && !hasProtectedHeld) {
     events.push({
       id: "paid",
       time: link.updatedAt,
@@ -72,6 +128,24 @@ export function buildTimeline(
         payer: link.payer,
         amount: `${link.paidAmount} ${link.asset.code}`,
       },
+    });
+  }
+
+  // Protected-order contract events (issue 5.66).
+  for (const pev of protectedEvents) {
+    const timeMs = pev.ledgerCloseTime < 1e12 ? pev.ledgerCloseTime * 1000 : pev.ledgerCloseTime;
+    const meta: Record<string, string | null> = {};
+    if (pev.kind === "refunded") {
+      meta.amount = `${pev.amount ?? "0"} ${pev.assetCode ?? link.asset.code}`;
+      if (pev.fullyRefunded) meta.fullyRefunded = "true";
+    }
+    events.push({
+      id: `protected_${pev.id}`,
+      time: timeMs,
+      type: PROTECTED_EVENT_TYPES[pev.kind],
+      label: protectedEventLabel(pev),
+      detail: pev.txHash,
+      meta: Object.keys(meta).length > 0 ? meta : undefined,
     });
   }
 
@@ -179,7 +253,7 @@ function formatTime(ts: number): string {
   });
 }
 
-function EventDot({ type }: { type: TimelineEvent["type"] }) {
+function EventDot({ type, fullyRefunded }: { type: TimelineEvent["type"]; fullyRefunded?: boolean }) {
   const cls =
     type === "created"
       ? "dot--created"
@@ -189,9 +263,17 @@ function EventDot({ type }: { type: TimelineEvent["type"] }) {
           ? "dot--underpaid"
           : type === "webhook_attempt"
             ? "dot--webhook"
-            : type === "offramp_settled" || type === "refund_confirmed"
+            : type === "offramp_settled" ||
+                type === "refund_confirmed" ||
+                type === "protected_confirmed" ||
+                type === "protected_released" ||
+                (type === "protected_refunded" && fullyRefunded)
               ? "dot--settled"
-              : type === "offramp_failed" || type === "refund_failed" || type === "expired" || type === "cancelled"
+              : type === "offramp_failed" ||
+                  type === "refund_failed" ||
+                  type === "protected_reclaimed" ||
+                  type === "expired" ||
+                  type === "cancelled"
                 ? "dot--failed"
                 : "dot--pending";
   return <span className={`tl-dot ${cls}`} />;
@@ -375,7 +457,7 @@ export function LinkDetailClient({ id }: { id: string }) {
           {events.map((ev, i) => (
             <div key={ev.id} className="tl-event">
               <div className="tl-event-line">
-                <EventDot type={ev.type} />
+                <EventDot type={ev.type} fullyRefunded={ev.meta?.fullyRefunded === "true"} />
                 {i < events.length - 1 && <div className="tl-line" />}
               </div>
               <div className="tl-event-body">
@@ -394,7 +476,13 @@ export function LinkDetailClient({ id }: { id: string }) {
                     ev.type === "underpaid" ||
                     ev.type === "refund_sent" ||
                     ev.type === "refund_confirmed" ||
-                    ev.type === "refund_failed" ? (
+                    ev.type === "refund_failed" ||
+                    ev.type === "protected_held" ||
+                    ev.type === "protected_accepted" ||
+                    ev.type === "protected_refunded" ||
+                    ev.type === "protected_reclaimed" ||
+                    ev.type === "protected_confirmed" ||
+                    ev.type === "protected_released" ? (
                       <a
                         href={explorerUrl(ev.detail)}
                         target="_blank"

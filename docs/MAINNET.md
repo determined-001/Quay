@@ -39,6 +39,7 @@ the webhook-secret key. If a guard fires, fix the configuration — never relax 
 | `E2E_TEST_MODE=1` with `NODE_ENV=production` or `STELLAR_NETWORK=public` | The e2e harness mounts routes that mint sessions and mark links paid without authentication or a ledger. |
 | Unrecognised `STELLAR_NETWORK`, `OFFRAMP`, `WATCH_MODE` or `CORRELATION` value | Each is validated against its allowed set at module load. |
 | A blank or non-numeric numeric var | A blank value used to yield `0` — `TRUST_PROXY_HOPS=` silently collapsed every client into one rate-limit bucket. A typo yields `NaN`, and `setInterval(NaN)` is a tight loop against Horizon, not a slow poll. |
+| `PROTECTED_PAYMENTS_ENABLED=true` on `STELLAR_NETWORK=public` | Not fatal once enabled, but emits a boot warning that buyer funds are held by an **unaudited** mainnet contract (capped at 50 USDC). Keep `false` until every gate in `docs/RUNBOOK.md` ("Protected payments go-live rule") passes. |
 
 The `env.ts` guards (OFFRAMP, `DEFAULT_SELLER_SECRET`, anchor URL, USDC
 issuer, KYC key, unknown OFFRAMP value) are covered by
@@ -360,6 +361,7 @@ API=https://<your-mainnet-api>
 
 # 1. It booted at all — every guardrail passed.
 curl -s $API/health | jq
+# Verify protected payments remain disabled until go-live gates pass.
 
 # 2. It is on pubnet, watching the right issuer.
 curl -s $API/.well-known/stellar.toml

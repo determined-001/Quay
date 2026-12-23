@@ -56,6 +56,14 @@ export function metricsRoutes(container: Container): Hono<{ Variables: RequestCo
     metrics.circuitBreakerState.set({ anchor: container.anchorDomain ?? "none" }, container.circuitBreakerState());
     metrics.watcherLagSeconds.set(container.watcherLagSeconds());
 
+    const protect = await container.protectGauges?.();
+    if (protect) {
+      for (const [state, n] of Object.entries(protect.byState)) metrics.protectedOrders.set({ state }, n);
+      metrics.protectedOrdersHeldPastDeadline.set(protect.heldPastDeadline);
+      metrics.protectEventLagSeconds.set(protect.lagSeconds);
+      if (protect.ledgerGap !== null) metrics.protectRpcLatestLedgerGap.set(protect.ledgerGap);
+    }
+
     return ctx.text(metrics.registry.render(), 200, {
       "content-type": "text/plain; version=0.0.4; charset=utf-8",
     });

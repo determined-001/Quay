@@ -317,7 +317,40 @@ const rateLimitStoreErrorsTotal = registry.counter(
   ["limiter"],
 );
 
+const protectedOrdersDrift = registry.gauge(
+  "protected_orders_drift",
+  "Protected orders that disagree with the contract at the last reconciliation",
+);
+
+// Protected payments (4.91). No label carries an order id, address or contract id.
+const protectedOrders = registry.gauge("protected_orders", "Stored protected orders by state", ["state"]);
+const protectedOrdersHeldPastDeadline = registry.gauge(
+  "protected_orders_held_past_deadline",
+  "Held orders past their accept deadline that nobody has reclaimed",
+);
+const protectEventLagSeconds = registry.gauge(
+  "protect_event_lag_seconds",
+  "Seconds since the protect event watcher was last caught up",
+);
+const protectRpcLatestLedgerGap = registry.gauge(
+  "protect_rpc_latest_ledger_gap",
+  "Ledgers between the RPC's latest and the stored event cursor",
+);
+const protectEventsIngestedTotal = registry.counter(
+  "protect_events_ingested_total",
+  "New protect contract events ingested",
+  ["kind"],
+);
+const sorobanRpcErrorsTotal = registry.counter("soroban_rpc_errors_total", "Failed Soroban RPC calls", ["method"]);
+
 export const metrics = {
+  protectedOrders,
+  protectedOrdersHeldPastDeadline,
+  protectEventLagSeconds,
+  protectRpcLatestLedgerGap,
+  protectEventsIngestedTotal,
+  sorobanRpcErrorsTotal,
+  protectedOrdersDrift,
   registry,
   paymentsMatchedTotal,
   linkStatusTransitionsTotal,

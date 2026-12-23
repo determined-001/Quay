@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./explorer": "./src/explorer.ts"
   },
   "main": "./src/index.ts",
   "scripts": {
@@ -17,6 +18,21 @@
   },
   "devDependencies": {
     "vitest": "4.1.10",
-    "@vitest/coverage-v8": "4.1.10"
-  }
+    "@vitest/coverage-v8": "4.1.10",
+    "fast-check": "^4.1.1"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/determined-001/Quay.git",
+    "directory": "packages/stellar"
+  },
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ]
 }

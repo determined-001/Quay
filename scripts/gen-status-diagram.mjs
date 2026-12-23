@@ -1,83 +1,139 @@
 #!/usr/bin/env node
-// Generates a Mermaid state diagram straight from packages/core/src/domain/status.ts's
-// TRANSITIONS map — so docs/generated/status-diagram.mmd (and the copy pasted into
-// docs/ARCHITECTURE.md) can never silently drift from the actual status machine.
+// Generates Mermaid state diagrams straight from packages/core/src/domain/*.ts
+// transition maps — so docs/generated/*.mmd (and the copies pasted into
+// docs/ARCHITECTURE.md) can never silently drift from the actual state machines.
 //
-//   pnpm docs:status-diagram          regenerate + write the file
-//   pnpm docs:status-diagram --check  fail if the checked-in file is stale (CI)
+//   pnpm docs:status-diagram          regenerate + write the files
+//   pnpm docs:status-diagram --check  fail if any checked-in file is stale (CI)
 //
-// Parsed with regex, not `import()` / eval — status.ts is plain data (string
-// arrays), so a small regex is simpler and safer than spinning up a TS loader
-// for a docs script.
+// Parsed with regex, not `import()` / eval — the domain files are plain data
+// (string arrays), so a small regex is simpler and safer than spinning up a TS
+// loader for a docs script.
 
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
-const statusPath = resolve(root, "packages/core/src/domain/status.ts");
-const outPath = resolve(root, "docs/generated/status-diagram.mmd");
-
-const src = readFileSync(statusPath, "utf8");
 
 function fail(message) {
   console.error(`[gen-status-diagram] ${message}`);
   process.exit(1);
 }
 
-// --- LINK_STATUSES: only used to find the initial state (its first entry). ---
-const statusesMatch = src.match(/const LINK_STATUSES\s*=\s*\[([\s\S]*?)\]\s*as const;/);
-if (!statusesMatch) fail("could not find LINK_STATUSES array — has status.ts changed shape?");
-const orderedStatuses = [...statusesMatch[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
-if (orderedStatuses.length === 0) fail("parsed zero entries from LINK_STATUSES");
-const initialState = orderedStatuses[0];
-
-// --- TRANSITIONS: the actual edges. ---
-const transitionsMatch = src.match(/const TRANSITIONS[^=]*=\s*\{([\s\S]*?)\n\};/);
-if (!transitionsMatch) fail("could not find TRANSITIONS object — has status.ts changed shape?");
-
-const transitions = [];
-const lineRe = /(\w+):\s*\[([^\]]*)\]/g;
-let m;
-while ((m = lineRe.exec(transitionsMatch[1]))) {
-  const from = m[1];
-  const tos = m[2]
-    .split(",")
-    .map((s) => s.trim().replace(/^["']|["']$/g, ""))
-    .filter(Boolean);
-  transitions.push([from, tos]);
-}
-if (transitions.length === 0) fail("parsed zero states from TRANSITIONS");
-
-const lines = ["stateDiagram-v2", `  [*] --> ${initialState}`];
-for (const [from, tos] of transitions) {
-  if (tos.length === 0) {
-    lines.push(`  ${from} --> [*]`);
-    continue;
+/**
+ * Parses a `const <statesConst> = [...] as const;` array and a
+ * `const <transitionsConst> ... = { ... };` map from TypeScript source and
+ * renders a Mermaid `stateDiagram-v2` string.
+ * The first entry of `statesConst` is the initial state.
+ */
+export function renderDiagram({ source, statesConst, transitionsConst }) {
+  const statesRe = new RegExp(`const ${statesConst}\\s*=\\s*\\[([\\s\\S]*?)\\]\\s*as const;`);
+  const statusesMatch = source.match(statesRe);
+  if (!statusesMatch) {
+    fail(`could not find ${statesConst} array — has the source file changed shape?`);
   }
-  for (const to of tos) lines.push(`  ${from} --> ${to}`);
-}
-const rendered = lines.join("\n") + "\n";
-
-if (process.argv.includes("--check")) {
-  let existing = "";
-  try {
-    existing = readFileSync(outPath, "utf8");
-  } catch {
-    // fall through — missing file is also "stale"
+  const orderedStatuses = [...statusesMatch[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  if (orderedStatuses.length === 0) {
+    fail(`parsed zero entries from ${statesConst}`);
   }
-  if (existing !== rendered) {
+  const initialState = orderedStatuses[0];
+
+  const transitionsRe = new RegExp(`const ${transitionsConst}[^=]*=\\s*\\{([\\s\\S]*?)\\n\\};`);
+  const transitionsMatch = source.match(transitionsRe);
+  if (!transitionsMatch) {
+    fail(`could not find ${transitionsConst} object — has the source file changed shape?`);
+  }
+
+  const transitions = [];
+  const lineRe = /(\w+):\s*\[([^\]]*)\]/g;
+  let m;
+  while ((m = lineRe.exec(transitionsMatch[1]))) {
+    const from = m[1];
+    const tos = m[2]
+      .split(",")
+      .map((s) => s.trim().replace(/^["']|["']$/g, ""))
+      .filter(Boolean);
+    transitions.push([from, tos]);
+  }
+  if (transitions.length === 0) {
+    fail(`parsed zero states from ${transitionsConst}`);
+  }
+
+  const lines = ["stateDiagram-v2", `  [*] --> ${initialState}`];
+  for (const [from, tos] of transitions) {
+    if (tos.length === 0) {
+      lines.push(`  ${from} --> [*]`);
+      continue;
+    }
+    for (const to of tos) lines.push(`  ${from} --> ${to}`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+const TARGETS = [
+  {
+    name: "status-diagram.mmd",
+    sourcePath: resolve(root, "packages/core/src/domain/status.ts"),
+    outPath: resolve(root, "docs/generated/status-diagram.mmd"),
+    statesConst: "LINK_STATUSES",
+    transitionsConst: "TRANSITIONS",
+    optional: false,
+  },
+  {
+    name: "protected-order-diagram.mmd",
+    sourcePath: resolve(root, "packages/core/src/domain/protected-order.ts"),
+    outPath: resolve(root, "docs/generated/protected-order-diagram.mmd"),
+    statesConst: "PROTECTED_ORDER_STATES",
+    transitionsConst: "PROTECTED_ORDER_TRANSITIONS",
+    optional: true,
+  },
+];
+
+const isCheck = process.argv.includes("--check");
+const stale = [];
+
+for (const target of TARGETS) {
+  if (!existsSync(target.sourcePath)) {
+    if (target.optional) {
+      console.log(`[gen-status-diagram] skipping ${target.name} (${target.sourcePath} not present yet).`);
+      continue;
+    }
+    fail(`missing source file: ${target.sourcePath}`);
+  }
+
+  const source = readFileSync(target.sourcePath, "utf8").replace(/\r\n/g, "\n");
+  const rendered = renderDiagram({
+    source,
+    statesConst: target.statesConst,
+    transitionsConst: target.transitionsConst,
+  });
+
+  if (isCheck) {
+    let existing = "";
+    try {
+      existing = readFileSync(target.outPath, "utf8").replace(/\r\n/g, "\n");
+    } catch {
+      // missing file is treated as stale
+    }
+    if (existing !== rendered) {
+      stale.push(target.outPath);
+    }
+  } else {
+    mkdirSync(dirname(target.outPath), { recursive: true });
+    writeFileSync(target.outPath, rendered);
+    console.log(rendered);
+  }
+}
+
+if (isCheck) {
+  if (stale.length > 0) {
     console.error(
-      `[gen-status-diagram] ${outPath} is out of date (or the pasted copy in docs/ARCHITECTURE.md is).\n` +
-        "Run `pnpm docs:status-diagram`, update the fenced block in docs/ARCHITECTURE.md to match, and commit both.",
+      `[gen-status-diagram] out of date:\n  - ${stale.join("\n  - ")}\n` +
+        "Run `pnpm docs:status-diagram`, update the fenced blocks in docs/ARCHITECTURE.md to match, and commit.",
     );
     process.exit(1);
   }
   console.log("[gen-status-diagram] up to date.");
-  process.exit(0);
 }
-
-mkdirSync(dirname(outPath), { recursive: true });
-writeFileSync(outPath, rendered);
-console.log(rendered);

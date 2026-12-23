@@ -1,0 +1,128 @@
+# Supply-chain checks for the contract's Rust dependencies (8.42): cargo-deny
+# (advisories, licences, bans, sources; configured in contracts/deny.toml) and
+# cargo-audit (every crate in contracts/Cargo.lock, yanked ones too). Both
+# read the RustSec advisory database.
+#
+# They run on every change to the contract's dependencies, and weekly, because
+# an advisory published after a merge arrives with no code change. A weekly
+# failure opens an issue labelled `rust-advisory`, or comments on the open one.
+#
+# The ignore list is contracts/deny.toml's [advisories] ignore, each entry with
+# a reason; cargo-audit is handed the same ids, so there is one list to keep.
+# CONTRIBUTING.md#rust-dependencies says how to run both locally.
+name: rust-advisories
+
+on:
+  pull_request:
+    paths:
+      - "contracts/**"
+      - ".github/workflows/rust-advisories.yml"
+  push:
+    branches: [dev, main]
+    paths:
+      - "contracts/**"
+      - ".github/workflows/rust-advisories.yml"
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_DENY_VERSION: 0.22.3
+  CARGO_AUDIT_VERSION: 0.23.0
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Cache the pinned tools
+        id: tools
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/bin/cargo-deny
+            ~/.cargo/bin/cargo-audit
+          key: rust-supply-chain-${{ runner.os }}-deny-${{ env.CARGO_DENY_VERSION }}-audit-${{ env.CARGO_AUDIT_VERSION }}
+
+      - name: Install cargo-deny and cargo-audit
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked "cargo-deny@${CARGO_DENY_VERSION}"
+          cargo install --locked "cargo-audit@${CARGO_AUDIT_VERSION}"
+
+      - name: cargo deny check
+        id: deny
+        run: cargo deny check
+
+      - name: cargo audit
+        id: audit
+        if: success() || steps.deny.outcome == 'failure'
+        run: |
+          # The ids deny.toml ignores, each with its reason there.
+          ignores=$(sed -n 's/.*id = "\(RUSTSEC-[0-9-]*\)".*/--ignore \1/p' deny.toml)
+          # shellcheck disable=SC2086
+          cargo audit --deny warnings $ignores
+
+      - name: Open or update the advisory issue
+        if: failure() && github.event_name == 'schedule'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const label = "rust-advisory";
+            const issueTitle = "⚠️ Weekly Rust supply-chain check failed";
+            const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            const failed = [
+              "${{ steps.deny.outcome }}" === "failure" ? "`cargo deny check`" : null,
+              "${{ steps.audit.outcome }}" === "failure" ? "`cargo audit --deny warnings`" : null,
+            ].filter(Boolean).join(" and ") || "the tool install";
+
+            const body = `The weekly [Rust supply-chain check](${runUrl}) failed: ${failed}.
+
+            Nothing in \`contracts/\` changed for this run, so a new RustSec advisory (or a yank) most likely now covers a crate in \`contracts/Cargo.lock\`, which is the dependency tree of the \`quay-protect\` contract that holds buyer funds.
+
+            ### Next steps
+            1. Read the [run logs](${runUrl}) for the advisory id and the crate's path into the tree.
+            2. Upgrade the crate if a fixed version is compatible (\`cargo update -p <crate>\` in \`contracts/\`).
+            3. Otherwise, if it does not reach the contract (for example a test-only dependency), add an \`ignore\` entry with the id and a reason to \`contracts/deny.toml\`, as CONTRIBUTING.md#rust-dependencies describes.
+
+            _This issue was auto-filed by the [rust-advisories workflow](https://github.com/${process.env.GITHUB_REPOSITORY}/actions/workflows/rust-advisories.yml)._`;
+
+            const { data: issues } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              labels: label,
+              state: "open",
+              per_page: 5,
+            });
+
+            const existing = issues.find(i => i.title === issueTitle);
+
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body: `Failed again on ${new Date().toISOString()}: ${failed}. [View run](${runUrl}).`,
+              });
+              core.info(`Added failure comment to existing issue #${existing.number}`);
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title: issueTitle,
+                body,
+                labels: [label],
+              });
+              core.info("Created new failure issue");
+            }
