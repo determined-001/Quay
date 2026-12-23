@@ -371,6 +371,10 @@ export default function Dashboard() {
       if (e instanceof CheckoutError && e.code === "destination_cannot_receive") {
         void refreshTrustline(); // don't wait up to 15s for the banner to catch up
       }
+      // The contract's own limit, which can differ from the one the form last read.
+      if (e instanceof CheckoutError && e.message === "amount_above_cap") {
+        throw new Error(`Protected payments are limited to ${String(e.details?.cap)} USDC each.`);
+      }
       throw new Error(
         e instanceof CheckoutError ? describeError(e) : "Failed to create the payment link. Please try again.",
       );

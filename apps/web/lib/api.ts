@@ -756,6 +756,16 @@ export interface CreateLinkInput {
   amount: string;
   assetCode: "USDC" | "XLM";
   expiresInMinutes?: number;
+  /** Pay through the quay-protect contract. Absent or null makes an ordinary link. */
+  protection?: { acceptSecs: number; releaseSecs: number } | null;
+}
+
+/** `GET /protected/config`: the cap and window bounds read from the contract. */
+export interface ProtectConfig {
+  contractId: string;
+  cap: string;
+  acceptSecs: { min: number; max: number };
+  releaseSecs: { min: number; max: number };
 }
 
 export interface WebhookDelivery {
@@ -847,6 +857,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ preparedId, signedXdr }),
     }),
+  getProtectConfig: () => http<ProtectConfig>("/protected/config"),
 
   getSellerRecord: (address: string) =>
     http<PublicSellerRecord>(`/sellers/${encodeURIComponent(address)}/record`),

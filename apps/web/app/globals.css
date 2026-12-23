@@ -238,6 +238,10 @@ p { text-wrap: pretty; }
 .panel h2 { font-size: 15px; letter-spacing: -0.01em; color: var(--text); margin: 0 0 18px; font-weight: 600; }
 
 .field { margin-bottom: 14px; }
+.protect-option { border: 0; padding: 0; margin: 0 0 14px; }
+.protect-option__toggle { display: flex; align-items: center; gap: 9px; font-size: 13px; cursor: pointer; }
+.protect-option__toggle input { width: 16px; height: 16px; accent-color: var(--accent); }
+.protect-option .card__hint { margin: 8px 0 12px; }
 .field label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 7px; }
 .field input, .field select {
   width: 100%; background: var(--ink); border: 1px solid var(--border); color: var(--text);
