@@ -1,3 +1,4 @@
+import type { LinkProtection } from "../domain/link-protection";
 import type { AssetRef, PaymentLink } from "../domain/payment-link";
 import type { Refund, RefundStatus } from "../domain/refund";
 import type { NormalizedPayment } from "../matching/match-payment";
@@ -806,6 +807,8 @@ export interface CreateLinkInput {
   expiresAt: number | null;
   /** When true this row was created by the demo seed script. */
   isDemo?: boolean;
+  /** Pay through quay-protect (1.18). Absent or `null` is a plain link. */
+  protection?: LinkProtection | null;
 }
 
 /** One incoming payment recorded against a link — the authoritative ledger
@@ -1145,6 +1148,24 @@ export interface WatcherStateRepository {
   setCursor(account: string, cursor: string): Promise<void>;
   isProcessed(txHash: string, operationId: string): Promise<boolean>;
   markProcessed(txHash: string, operationId: string, linkId: string | null): Promise<void>;
+}
+
+/** Last position the contract-event watcher has fully processed. Keyed by
+ *  contract; the RPC event cursor is an opaque string distinct from Horizon's
+ *  paging tokens, so it gets its own table (issue 4.73). */
+export interface ContractEventCursor {
+  cursor: string;
+  lastLedger: number;
+  lastLedgerClosedAt: number;
+}
+
+export interface ContractEventCursorRepository {
+  get(contractId: string): Promise<ContractEventCursor | null>;
+  set(contractId: string, position: ContractEventCursor): Promise<void>;
+  /** Compare-and-set: advances only when the stored cursor still equals
+   *  `from.cursor`. Returns false when someone else moved it first, so the
+   *  loser reloads instead of silently overwriting. */
+  advance(contractId: string, from: ContractEventCursor, to: ContractEventCursor): Promise<boolean>;
 }
 
 /** Session-JWT revocation, keyed by the token's own `jti` — logout and
