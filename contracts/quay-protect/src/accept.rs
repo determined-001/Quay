@@ -4,6 +4,7 @@ use crate::{QuayProtect, QuayProtectArgs, QuayProtectClient};
 use soroban_sdk::{contractimpl, BytesN, Env};
 
 use crate::errors::Error;
+use crate::events::Accepted;
 use crate::storage;
 use crate::types::OrderState;
 
@@ -25,8 +26,19 @@ pub fn execute(env: Env, order_id: BytesN<32>) -> Result<(), Error> {
     }
 
     order.state = OrderState::Accepted;
-    order.release_at = Some(now.checked_add(order.release_secs).ok_or(Error::Overflow)?);
+    let release_at = now.checked_add(order.release_secs).ok_or(Error::Overflow)?;
+    order.release_at = Some(release_at);
     storage::save_order(&env, &order_id, &order);
+
+    Accepted {
+        seller: order.seller.clone(),
+        order_id,
+        buyer: order.buyer.clone(),
+        amount: 0,
+        remaining: order.remaining,
+        release_at,
+    }
+    .publish(&env);
     Ok(())
 }
 

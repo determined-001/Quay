@@ -5,6 +5,7 @@ use crate::{QuayProtect, QuayProtectArgs, QuayProtectClient};
 use soroban_sdk::{contractimpl, token, Address, BytesN, Env};
 
 use crate::errors::Error;
+use crate::events::Paid;
 use crate::storage;
 use crate::types::{Order, OrderState};
 
@@ -67,6 +68,15 @@ pub fn execute(
 
     token::TokenClient::new(&env, &config.token).transfer(&buyer, &contract_addr, &amount);
 
+    Paid {
+        seller: order.seller.clone(),
+        order_id,
+        buyer: order.buyer.clone(),
+        amount,
+        remaining: order.remaining,
+        accept_deadline,
+    }
+    .publish(&env);
     Ok(())
 }
 

@@ -4,6 +4,7 @@ use crate::{QuayProtect, QuayProtectArgs, QuayProtectClient};
 use soroban_sdk::{contractimpl, token, BytesN, Env};
 
 use crate::errors::Error;
+use crate::events::Released;
 use crate::storage;
 use crate::types::OrderState;
 
@@ -33,6 +34,15 @@ pub fn execute(env: Env, order_id: BytesN<32>) -> Result<(), Error> {
         &order.seller,
         &amount,
     );
+
+    Released {
+        seller: order.seller.clone(),
+        order_id,
+        buyer: order.buyer.clone(),
+        amount,
+        remaining: order.remaining,
+    }
+    .publish(&env);
     Ok(())
 }
 
