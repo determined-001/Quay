@@ -280,6 +280,20 @@ spin up from idle (~30-40s), the API check allows a 15s initial timeout, followe
 single retry with a 60s timeout before declaring an outage. The check is only recorded as
 up if the retry returns HTTP 200.
 
+**Protected payments (`${prefix}protect`)**: each configured environment also
+gets a `protect` / `mainnet-protect` target, kind
+`Protected payments (RPC + watcher)` (issue 8.39). It reads `GET /health`
+(with the same cold-start retry as the API check). When protected payments
+are off, `/health` has no `soroban` report (issue 4.86) and the target logs
+`NOT CONFIGURED` and records nothing — an environment without the feature is
+not an outage. When the feature is on, the target fails if `soroban.ok` is
+not true, then reads `GET /ready` and fails if `protectWatcherLagSeconds` is
+above `UPTIME_PROTECT_MAX_LAG_SECONDS` (repository **Variable**, default
+`900`). Lag above that limit is ignored when `protectWatcherStartedAt` is
+less than 5 minutes ago: a free instance that just woke is catching up, not
+broken, and the workflow log says so. The target appears in `docs/STATUS.md`
+like the others. It does **not** get a README badge.
+
 **Mainnet is checked only once you configure it — there is no default of any
 kind.** Set these as repository **Variables** (Settings → Secrets and
 variables → Actions → Variables — they're plain hostnames, not secrets):
@@ -318,8 +332,8 @@ rejected with `401` is a real failure: the key was revoked, lost its
 
 When both environments are configured they are watched at once, on the same
 schedule, with separate history series — a green testnet can never stand in for an unmonitored mainnet.
-Testnet keeps the unprefixed target ids (`api` / `web` / `synthetic`); mainnet's
-are prefixed (`mainnet-api` / `mainnet-web` / `mainnet-synthetic` /
+Testnet keeps the unprefixed target ids (`api` / `protect` / `web` / `synthetic`); mainnet's
+are prefixed (`mainnet-api` / `mainnet-protect` / `mainnet-web` / `mainnet-synthetic` /
 `mainnet-synthetic-write`).
 
 Once `UPTIME_MAINNET_API_URL` is set, the next run adds a `## Mainnet`
