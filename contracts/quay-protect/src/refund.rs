@@ -1,15 +1,12 @@
 //! `refund` entry-point logic for `quay-protect` (issue 9.7 / #629).
 //!
-//! Drafted ahead of #625 (`Cargo.toml`, `src/lib.rs`, `src/storage.rs`), #627
-//! (`pay`), #628 (`accept`), and #636 (`Error`, draft PR #789) merging on
-//! `dev`. Once those land, call `refund::execute(...)` from
-//! `QuayProtect::refund(env, order_id, amount)` in `src/lib.rs` (and emit
-//! `events::Refunded` in #633).
 
-use soroban_sdk::{token, BytesN, Env};
+use crate::{QuayProtect, QuayProtectArgs, QuayProtectClient};
+use soroban_sdk::{contractimpl, token, BytesN, Env};
 
 use crate::errors::Error;
-use crate::storage::{self, OrderState};
+use crate::storage;
+use crate::types::OrderState;
 
 /// Refunds `amount` of the configured token back to the stored paying buyer.
 ///
@@ -41,7 +38,7 @@ pub fn execute(env: Env, order_id: BytesN<32>, amount: i128) -> Result<(), Error
     // Save state before transferring tokens out of the contract.
     storage::save_order(&env, &order_id, &order);
 
-    let config = storage::load_config(&env)?;
+    let config = storage::load_config(&env);
     token::TokenClient::new(&env, &config.token).transfer(
         &env.current_contract_address(),
         &order.buyer,
@@ -49,4 +46,12 @@ pub fn execute(env: Env, order_id: BytesN<32>, amount: i128) -> Result<(), Error
     );
 
     Ok(())
+}
+
+#[contractimpl]
+impl QuayProtect {
+    /// The seller returns all or part of the held money to the paying wallet.
+    pub fn refund(env: Env, order_id: BytesN<32>, amount: i128) -> Result<(), Error> {
+        execute(env, order_id, amount)
+    }
 }

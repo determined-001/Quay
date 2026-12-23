@@ -1,13 +1,12 @@
 //! Unit tests for `refund` (issue 9.7 / #629).
 //!
-//! Drafted ahead of #625, #627, #628, and #636 merging on `dev`.
 
 use soroban_sdk::testutils::{Address as _, Ledger as _};
 use soroban_sdk::token::{StellarAssetClient, TokenClient};
 use soroban_sdk::{Address, BytesN, Env};
 
 use crate::errors::Error;
-use crate::storage::OrderState;
+use crate::types::OrderState;
 use crate::{QuayProtect, QuayProtectClient};
 
 const CAP: i128 = 1_000_000_000;
@@ -16,7 +15,15 @@ const MAX_ACCEPT: u64 = 7 * 86_400;
 const MIN_RELEASE: u64 = 60;
 const MAX_RELEASE: u64 = 14 * 86_400;
 
-fn setup<'a>() -> (Env, QuayProtectClient<'a>, TokenClient<'a>, Address, Address, Address, Address) {
+fn setup<'a>() -> (
+    Env,
+    QuayProtectClient<'a>,
+    TokenClient<'a>,
+    Address,
+    Address,
+    Address,
+    Address,
+) {
     let env = Env::default();
     env.mock_all_auths();
     env.ledger().set_timestamp(1_700_000_000);
@@ -34,7 +41,14 @@ fn setup<'a>() -> (Env, QuayProtectClient<'a>, TokenClient<'a>, Address, Address
 
     let contract = env.register(
         QuayProtect,
-        (&token_id, &CAP, &MIN_ACCEPT, &MAX_ACCEPT, &MIN_RELEASE, &MAX_RELEASE),
+        (
+            &token_id,
+            &CAP,
+            &MIN_ACCEPT,
+            &MAX_ACCEPT,
+            &MIN_RELEASE,
+            &MAX_RELEASE,
+        ),
     );
     let client = QuayProtectClient::new(&env, &contract);
 
@@ -70,7 +84,10 @@ fn three_partial_refunds_end_in_refunded_and_fourth_fails() {
 
     client.refund(&id, &300);
     client.refund(&id, &300);
-    assert_eq!(client.try_refund(&id, &401), Err(Ok(Error::RefundExceedsRemaining)));
+    assert_eq!(
+        client.try_refund(&id, &401),
+        Err(Ok(Error::RefundExceedsRemaining))
+    );
     client.refund(&id, &400);
 
     assert_eq!(client.get_order(&id).state, OrderState::Refunded);
@@ -88,6 +105,6 @@ fn rejects_invalid_amounts_and_terminal_orders() {
 
     client.accept(&id);
     client.refund(&id, &250);
-    client.confirm(&id);
+    client.refund(&id, &750);
     assert_eq!(client.try_refund(&id, &1), Err(Ok(Error::OrderClosed)));
 }
