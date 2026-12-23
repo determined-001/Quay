@@ -46,6 +46,11 @@ import {
   type OffRampTelemetryRepository,
   type OffRampTelemetryRow,
   type WithdrawTransfer,
+  canCashOut,
+  hasOpenProtectedOrder,
+  type ProtectedOrderRepository,
+  type ProtectedOrder,
+  type ProtectEvent,
 } from "@checkout/core";
 import {
   AnchorCapabilityError,
@@ -508,6 +513,8 @@ export class LinkService {
 
   constructor(
     private readonly deps: {
+      /** Orders per link, so money the contract still holds is not expired (1.27). */
+      protectedOrders?: ProtectedOrderRepository;
       links: LinkRepository;
       sellers: SellerRepository;
       webhooks: WebhookRepository;
@@ -1433,6 +1440,46 @@ export class LinkService {
    * Returns the number of links flipped this sweep, so the caller can decide
    * whether to log. `now` is injected so tests can drive the clock.
    */
+  /**
+   * The link's side of a matched order (1.27). Only a release moves it: held
+   * money is not the seller's yet, and a refund or reclaim leaves the link open.
+   * Safe to call again for the same event.
+   */
+  async applyProtectedTransition(order: ProtectedOrder, event: ProtectEvent): Promise<void> {
+    if (event.kind !== "confirmed" && event.kind !== "released") return;
+    const link = order.linkId ? await this.deps.links.findById(order.linkId) : null;
+    if (!link) return;
+    if (!canTransition(link.status, "paid")) {
+      if (link.txHash !== event.txHash) {
+        this.deps.logger?.warn(
+          { event: "protect.link.not_movable", linkId: link.id, orderId: order.orderId, from: link.status },
+          "protected release on a link that can no longer become paid",
+        );
+      }
+      return;
+    }
+    // The release, as the payment a later classic refund is made against (1.20).
+    await this.deps.links.recordPayment({
+      linkId: link.id,
+      txHash: event.txHash,
+      operationId: event.id,
+      payer: order.buyer,
+      amount: order.releasedAmount,
+      asset: link.asset,
+      ledger: event.ledger,
+      createdAt: Date.now(),
+    });
+    const paid = { txHash: event.txHash, payer: order.buyer, paidAmount: order.releasedAmount };
+    if (this.deps.links.markPaidIfActive) {
+      // Another instance got there first: it fires the webhook.
+      if (!(await this.deps.links.markPaidIfActive(link.id, paid))) return;
+    }
+    Object.assign(link, { status: "paid", ...paid });
+    if (!this.deps.links.markPaidIfActive) await this.deps.links.save(link);
+    metrics.linkStatusTransitionsTotal.inc({ to: "paid" });
+    await this.fireWebhook(link, "link.paid", { overpaid: false, overpaidAmount: null });
+  }
+
   async sweepExpired(now: number): Promise<number> {
     // Every open link in the deployment, not one seller's. This used to read
     // sellers.getDefault() and sweep only that tenant, which meant a second
@@ -1445,6 +1492,11 @@ export class LinkService {
     for (const link of all) {
       if (link.expiresAt === null || link.expiresAt >= now) continue;
       if (!canTransition(link.status, "expired")) continue; // defense in depth
+      // The contract may still release this money to the seller, and `expired`
+      // is terminal (1.27): wait until the order closes.
+      if (link.protection && this.deps.protectedOrders) {
+        if (hasOpenProtectedOrder(await this.deps.protectedOrders.listByLink(link.id))) continue;
+      }
       link.status = "expired";
       await this.deps.links.save(link);
       await this.fireWebhook(link, "link.expired", { expiresAt: link.expiresAt });
@@ -1602,6 +1654,7 @@ export class LinkService {
     const baseLog = (opts.logger ?? this.deps.logger!);
     const link = await this.deps.links.findById(linkId);
     if (!link) throw new HttpError(404, "Link not found");
+    if (!canCashOut(link)) throw new HttpError(409, "protected_funds_not_released");
     assertCanCashOut(link);
     const child = baseLog.child({ linkId: link.id });
     const previousJobId = await this.assertPreviousWithdrawalTerminal(link);
@@ -2730,6 +2783,12 @@ export class LinkService {
       if (isNotFound(err)) return { exists: false, dataAttr: {} };
       throw err;
     }
+  }
+
+  /** Queues a protected-order payload (4.80) for the link's seller. */
+  async sendOrderWebhook(link: PaymentLink, payload: { event: string; data: object }): Promise<void> {
+    const hooks = await this.deps.webhooks.listBySeller(link.sellerId);
+    if (hooks.length > 0) await this.sender.enqueue(hooks, link.id, payload as Parameters<WebhookSender["enqueue"]>[2]);
   }
 
   private async fireWebhook(

@@ -89,7 +89,25 @@ The embedded checkout page (`/pay/:id?embed=true`) posts messages to the parent 
 
 ### Event specifications:
 
-- **`quay:paid`**: Posted when the link settles (`paid`, `offramp_pending`, `offramp_settled`, or `offramp_failed`). Guaranteed to fire exactly once per link. Payload carries `{ type: "quay:paid", linkId, link }`.
+- **`quay:paid`**: Posted when the link settles (`paid`, `offramp_pending`, `offramp_settled`, or `offramp_failed`). Guaranteed to fire exactly once per link. Payload carries `{ type: "quay:paid", linkId, link }` (and `protection` for protected links — see below).
+
+### Protected links (`event.protection`)
+
+For a protected link, `quay:paid` means the buyer's money is now **held by the `quay-protect` contract**, **not** paid or settled to the merchant. Do not fulfil the order as settled yet — accept the order in the dashboard before `acceptDeadline`.
+
+```js
+Quay.open({
+  linkId: "lnk_123",
+  onPaid(event) {
+    if (event.protection) {
+      console.log("Held in contract:", event.protection.orderId, event.protection.state);
+      console.log("Accept before:", event.protection.acceptDeadline);
+      return;
+    }
+    // Plain payment — already settled to your wallet.
+  },
+});
+```
 - **`quay:error`**: Posted when the payment link enters a terminal error state. Payload carries `{ type: "quay:error", linkId, error }` where `error` is:
   - `"expired"`: The link is expired by status or server clock deadline.
   - `"cancelled"`: The seller cancelled the payment link.
