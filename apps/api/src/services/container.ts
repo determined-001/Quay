@@ -1,3 +1,7 @@
+import { sendPendingOrderWebhooks } from "./protected-webhooks";
+import { ProtectWatcher } from "../worker/protect-watcher";
+import { readProtectEvents } from "@checkout/soroban";
+import { initialStartLedger } from "./contract-event-cursor";
 import { randomBytes } from "node:crypto";
 import { Keypair } from "@stellar/stellar-sdk";
 import {
@@ -8,6 +12,9 @@ import {
   realHorizonClient,
   createHorizonLookup,
   type HorizonStatus,
+  createSorobanRpc,
+  resolveSorobanRpcUrl,
+  ProtectEventPoller,
 } from "@checkout/stellar";
 import {
   AnchorDiscovery,
@@ -32,6 +39,9 @@ import type {
   OffRampStateRepository,
   OffRampTelemetryRepository,
   RefundRepository,
+  ProtectedOrderRepository,
+  ProtectedPreparedTxRepository,
+  ProtectEvent,
   RailPort,
   RateSourcePort,
   PrefillConsentRepository,
@@ -64,6 +74,9 @@ import {
   DrizzlePrefillConsentRepository,
   DrizzleSellerProfileRepository,
   DrizzleRefundRepository,
+  DrizzleProtectedOrderRepository,
+  DrizzleProtectedPreparedTxRepository,
+  DrizzleContractEventCursorRepository,
   DrizzleInvoiceCounterRepository,
 } from "../repos/index";
 import { LinkService } from "./link-service";
@@ -130,6 +143,12 @@ export interface Container {
   telemetry: OffRampTelemetryRepository;
   /** Refunds against a link's payments (issue 4.58). */
   refunds: RefundRepository;
+  /** Quay's copy of protected orders (4.71). Optional so test containers may omit it. */
+  protectedOrders?: ProtectedOrderRepository;
+  /** Transactions prepared for wallets to sign (4.76). */
+  protectedPreparedTxs?: ProtectedPreparedTxRepository;
+  /** The contract-event watcher (4.73); absent unless protected payments are configured. */
+  protectWatcher?: ProtectWatcher | null;
   /** Invoices (issue 4.67). Optional so a hand-built container in a test can leave it out. */
   invoices?: InvoiceService;
   config: { network: string; horizonUrl: string; sellerWallet: string | null; kycStatusCacheMs?: number };
@@ -159,6 +178,17 @@ export interface Container {
   ready(): Promise<boolean>;
   getWatcherCircuitBreakerStatus(): AccountCircuitBreakerStatus[];
   getWatcherMetrics(): WatcherMetrics;
+  /** Protect-watcher diagnostics for GET /ready (issue 8.39). Null when
+   *  protected payments are off. Lag never fails readiness. Optional so
+   *  partial test containers stay valid until the 4.73 watcher lands. */
+  getProtectWatcherMetrics?(): ProtectWatcherMetrics | null;
+}
+
+/** State GET /ready reports for the protect event watcher (issue 8.39). */
+export interface ProtectWatcherMetrics {
+  lagSeconds: number;
+  lastLedger: number | null;
+  startedAt: string | null;
 }
 
 export async function createContainer(): Promise<Container> {
@@ -216,6 +246,8 @@ export async function createContainer(): Promise<Container> {
   const kycConsentsRepo = new DrizzleKycConsentRepository(db);
   const prefillConsentsRepo = new DrizzlePrefillConsentRepository(db);
   const refundsRepo = new DrizzleRefundRepository(db);
+  const protectedOrdersRepo = new DrizzleProtectedOrderRepository(db);
+  const protectedPreparedRepo = new DrizzleProtectedPreparedTxRepository(db);
   const kycKeyring = env.kycEncryptionKey
     ? parsePiiKeyring(env.kycEncryptionKey, env.kycEncryptionKeyPrevious)
     : null;
@@ -418,6 +450,55 @@ export async function createContainer(): Promise<Container> {
     log: (m) => console.log(`[invoices] ${m}`),
   });
 
+  const protectWatcher =
+    env.protectedPaymentsEnabled && env.protectContractId
+      ? new ProtectWatcher({
+          poller: createProtectPoller(env.protectContractId),
+          orders: protectedOrdersRepo,
+          prepared: protectedPreparedRepo,
+          links: linksRepo,
+          linkService: service,
+          asset: { code: "USDC", issuer: env.usdcIssuer },
+          afterTick: [
+            () =>
+              sendPendingOrderWebhooks({
+                orders: protectedOrdersRepo,
+                links: linksRepo,
+                send: (link, payload) => service.sendOrderWebhook(link, payload),
+                logger,
+              }),
+          ],
+          logger,
+        })
+      : null;
+  if (env.protectedPaymentsEnabled && !env.protectContractId) {
+    logger.warn({ event: "protect.watcher.unconfigured" }, "PROTECT_CONTRACT_ID is not set - contract events are not read");
+  }
+
+  /** Built on the first tick: the start ledger depends on what RPC still retains. */
+  function createProtectPoller(contractId: string) {
+    const rpc = createSorobanRpc({ url: resolveSorobanRpcUrl(env.network, env.sorobanRpcUrl) });
+    const cursors = new DrizzleContractEventCursorRepository(db);
+    let poller: ProtectEventPoller<ProtectEvent> | null = null;
+    return {
+      async pollOnce(handle: (events: ProtectEvent[]) => Promise<void>) {
+        poller ??= new ProtectEventPoller<ProtectEvent>({
+          startLedger: initialStartLedger(await rpc.getHealth(), env.protectStartLedger, logger),
+          readPage: (from, limit) => readProtectEvents({ rpc, contractId, from, limit }),
+          cursorStore: {
+            get: async () => {
+              const stored = await cursors.get(contractId);
+              return stored ? { cursor: stored.cursor, ledger: stored.lastLedger } : null;
+            },
+            set: (cursor, lastLedger) =>
+              cursors.set(contractId, { cursor, lastLedger, lastLedgerClosedAt: Date.now() }),
+          },
+        });
+        return poller.pollOnce(handle);
+      },
+    };
+  }
+
   const loop = new WatcherLoop({
     watcher,
     links: linksRepo,
@@ -459,6 +540,11 @@ export async function createContainer(): Promise<Container> {
   };
 
   let stopPoller: (() => void) | null = null;
+  // /ready needs a
+  // startedAt so the uptime check can apply its 5-minute catch-up grace.
+  let protectWatcherStartedAt: string | null = env.protectedPaymentsEnabled
+    ? new Date().toISOString()
+    : null;
   let stopRevocationSweep: (() => void) | null = null;
   let stopRetentionSweep: (() => void) | null = null;
   let stopAuditSweep: (() => void) | null = null;
@@ -494,6 +580,9 @@ export async function createContainer(): Promise<Container> {
       : null,
     telemetry: telemetryRepo,
     refunds: refundsRepo,
+    protectedOrders: protectedOrdersRepo,
+    protectedPreparedTxs: protectedPreparedRepo,
+    protectWatcher,
     invoices: invoiceService,
     config: { network: stellar.network, horizonUrl: stellar.horizonUrl, sellerWallet, kycStatusCacheMs: env.kycStatusCacheMs },
     horizonStatus: () => pollingWatcher.getStatus(),
@@ -509,6 +598,9 @@ export async function createContainer(): Promise<Container> {
       allowedOrigins: env.corsOrigins,
     },
     start() {
+      if (env.protectedPaymentsEnabled) {
+        protectWatcherStartedAt = new Date().toISOString();
+      }
       if (env.e2eTestMode) {
         // The watcher is the one component that reaches out to Horizon on its
         // own; in e2e mode payments are injected through /__test__/pay at the
@@ -590,6 +682,14 @@ export async function createContainer(): Promise<Container> {
     },
     getWatcherMetrics() {
       return loop.getMetrics();
+    },
+    getProtectWatcherMetrics() {
+      if (!env.protectedPaymentsEnabled) return null;
+      return {
+        lagSeconds: protectWatcher?.getLagSeconds() ?? 0,
+        lastLedger: protectWatcher?.getLastLedger() ?? null,
+        startedAt: protectWatcherStartedAt,
+      };
     },
     async ready() {
       try {

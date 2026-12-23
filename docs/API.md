@@ -1506,6 +1506,43 @@ that font does not cover may not be drawn. The route takes the strict rate limit
 
 ---
 
+## Protected-order webhooks
+
+Sent only when `PROTECTED_PAYMENTS_ENABLED` is on, and only for orders that
+match one of the seller's links.
+
+| Event | When |
+| --- | --- |
+| `order.held` | The buyer's payment is held by the contract. `duplicate: true` marks a second payment of the same link, which the seller should refund |
+| `order.accepted` | The seller accepted |
+| `order.refunded` | Each refund, partial or full. `refundAmount` is that refund |
+| `order.reclaimed` | The buyer took the money back after the accept deadline |
+| `order.released` | The money reached the seller. `releasedBy` is `buyer` or `window` |
+
+```json
+{
+  "event": "order.refunded",
+  "data": {
+    "linkId": "lnk_...",
+    "reference": "pl_...",
+    "orderId": "64 hex characters",
+    "contractId": "C...",
+    "state": "accepted",
+    "amount": "10",
+    "remaining": "8",
+    "asset": { "code": "USDC", "issuer": "G..." },
+    "buyer": "G...",
+    "txHash": "...",
+    "ledgerClosedAt": "2026-12-23T12:00:00.000Z",
+    "acceptDeadline": "2026-12-23T13:00:00.000Z",
+    "releaseAt": "2026-12-24T12:00:00.000Z",
+    "refundAmount": "2"
+  },
+  "id": "lnk_...",
+  "sentAt": "2026-12-23T12:00:05.000Z"
+}
+```
+
 ## Cash-out (off-ramp) flow
 
 For the merchant's point of view (what the dashboard shows and what each wallet

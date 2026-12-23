@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { addressUrl, explorerUrl, networkLabel, stellarNetwork } from "../lib/explorer";
+import { addressUrl, contractUrl, explorerUrl, networkLabel, stellarNetwork } from "../lib/explorer";
 
 describe("explorer links follow NEXT_PUBLIC_STELLAR_NETWORK", () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -31,5 +31,13 @@ describe("explorer links follow NEXT_PUBLIC_STELLAR_NETWORK", () => {
   it("accepts an explicit network, for callers that already know it", () => {
     expect(explorerUrl("h", "public")).toBe("https://stellar.expert/explorer/public/tx/h");
     expect(networkLabel("public")).toBe("Mainnet");
+  });
+});
+
+describe("contractUrl", () => {
+  it("links the contract page on the given network", () => {
+    const id = `C${"A".repeat(55)}`;
+    expect(contractUrl(id, "testnet")).toBe(`https://stellar.expert/explorer/testnet/contract/${id}`);
+    expect(contractUrl(id, "public")).toBe(`https://stellar.expert/explorer/public/contract/${id}`);
   });
 });
