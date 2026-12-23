@@ -10,6 +10,7 @@ use soroban_sdk::{contract, contractimpl, panic_with_error, Address, Env};
 
 mod errors;
 mod getters;
+mod pay;
 mod storage;
 mod types;
 

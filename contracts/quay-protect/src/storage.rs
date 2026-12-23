@@ -30,3 +30,9 @@ pub fn load_config(env: &Env) -> Config {
         None => panic_with_error!(env, Error::InvalidConfig),
     }
 }
+
+pub fn has_order(env: &Env, order_id: &BytesN<32>) -> bool {
+    env.storage()
+        .persistent()
+        .has(&DataKey::Order(order_id.clone()))
+}

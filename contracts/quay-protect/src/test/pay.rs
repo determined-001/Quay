@@ -1,14 +1,12 @@
 //! Unit tests for `pay` (issue 9.5 / #627).
 //!
-//! Drafted ahead of #625, #626, and #636 merging on `dev`. Once those land,
-//! wire `mod pay;` into `src/test/mod.rs` and run `cargo test pay`.
 
 use soroban_sdk::testutils::{Address as _, Ledger as _};
 use soroban_sdk::token::{StellarAssetClient, TokenClient};
 use soroban_sdk::{Address, BytesN, Env};
 
 use crate::errors::Error;
-use crate::storage::OrderState;
+use crate::types::OrderState;
 use crate::{QuayProtect, QuayProtectClient};
 
 const CAP: i128 = 1_000_000_000;
@@ -17,7 +15,14 @@ const MAX_ACCEPT: u64 = 7 * 86_400;
 const MIN_RELEASE: u64 = 60;
 const MAX_RELEASE: u64 = 14 * 86_400;
 
-fn setup<'a>() -> (Env, QuayProtectClient<'a>, TokenClient<'a>, Address, Address, Address) {
+fn setup<'a>() -> (
+    Env,
+    QuayProtectClient<'a>,
+    TokenClient<'a>,
+    Address,
+    Address,
+    Address,
+) {
     let env = Env::default();
     env.mock_all_auths();
     env.ledger().set_timestamp(1_700_000_000);
@@ -34,7 +39,14 @@ fn setup<'a>() -> (Env, QuayProtectClient<'a>, TokenClient<'a>, Address, Address
 
     let contract = env.register(
         QuayProtect,
-        (&token_id, &CAP, &MIN_ACCEPT, &MAX_ACCEPT, &MIN_RELEASE, &MAX_RELEASE),
+        (
+            &token_id,
+            &CAP,
+            &MIN_ACCEPT,
+            &MAX_ACCEPT,
+            &MIN_RELEASE,
+            &MAX_RELEASE,
+        ),
     );
     let client = QuayProtectClient::new(&env, &contract);
 
@@ -122,7 +134,14 @@ fn pay_rejects_duplicate_order_id_without_overwriting() {
     let original = client.get_order(&id);
 
     assert_eq!(
-        client.try_pay(&other_buyer, &other_seller, &id, &700, &MIN_ACCEPT, &MIN_RELEASE),
+        client.try_pay(
+            &other_buyer,
+            &other_seller,
+            &id,
+            &700,
+            &MIN_ACCEPT,
+            &MIN_RELEASE
+        ),
         Err(Ok(Error::OrderExists))
     );
     assert_eq!(client.get_order(&id), original);
@@ -134,6 +153,8 @@ fn pay_with_insufficient_balance_reverts_and_stores_no_order() {
     let broke_buyer = Address::generate(&env);
     let id = BytesN::from_array(&env, &[4; 32]);
 
-    assert!(client.try_pay(&broke_buyer, &seller, &id, &500, &MIN_ACCEPT, &MIN_RELEASE).is_err());
+    assert!(client
+        .try_pay(&broke_buyer, &seller, &id, &500, &MIN_ACCEPT, &MIN_RELEASE)
+        .is_err());
     assert_eq!(client.try_get_order(&id), Err(Ok(Error::OrderNotFound)));
 }

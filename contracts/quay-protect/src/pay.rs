@@ -1,14 +1,12 @@
 //! `pay` entry-point logic for `quay-protect` (issue 9.5 / #627).
 //!
-//! Drafted ahead of #625 (`Cargo.toml`, `src/lib.rs`, `src/storage.rs`), #626
-//! (`Config`), and #636 (`Error`, draft PR #789) merging on `dev`.
-//! Once those land, call `pay::execute(...)` from `QuayProtect::pay(...)` in
-//! `src/lib.rs` (and wire `events::Paid` in #633 and TTL extension in #635).
 
-use soroban_sdk::{token, Address, BytesN, Env};
+use crate::{QuayProtect, QuayProtectArgs, QuayProtectClient};
+use soroban_sdk::{contractimpl, token, Address, BytesN, Env};
 
 use crate::errors::Error;
-use crate::storage::{self, Order, OrderState};
+use crate::storage;
+use crate::types::{Order, OrderState};
 
 /// Moves `amount` of the configured token from `buyer` into protection for one
 /// new order.
@@ -27,7 +25,7 @@ pub fn execute(
 ) -> Result<(), Error> {
     buyer.require_auth();
 
-    let config = storage::load_config(&env)?;
+    let config = storage::load_config(&env);
 
     if amount <= 0 {
         return Err(Error::InvalidAmount);
@@ -70,4 +68,28 @@ pub fn execute(
     token::TokenClient::new(&env, &config.token).transfer(&buyer, &contract_addr, &amount);
 
     Ok(())
+}
+
+#[contractimpl]
+impl QuayProtect {
+    /// Moves the buyer's money into protection for one new order. The buyer signs.
+    pub fn pay(
+        env: Env,
+        buyer: Address,
+        seller: Address,
+        order_id: BytesN<32>,
+        amount: i128,
+        accept_secs: u64,
+        release_secs: u64,
+    ) -> Result<(), Error> {
+        execute(
+            env,
+            buyer,
+            seller,
+            order_id,
+            amount,
+            accept_secs,
+            release_secs,
+        )
+    }
 }
