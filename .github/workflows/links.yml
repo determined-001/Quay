@@ -11,6 +11,8 @@ on:
       - 'docs/**/*.md'
       - 'lychee.toml'
       - 'scripts/check-project-hosts.mjs'
+      - 'scripts/check-proof-table.mjs'
+      - 'deployments/testnet.json'
       - '.github/workflows/links.yml'
   schedule:
     # Run weekly on Monday at 00:00 UTC
@@ -49,8 +51,14 @@ jobs:
         shell: bash
         run: node scripts/check-project-hosts.mjs 2>&1 | tee hosts.log
 
+      - name: Verify protected-payments proof table against Horizon
+        id: proof
+        continue-on-error: true
+        shell: bash
+        run: node scripts/check-proof-table.mjs 2>&1 | tee proof.log
+
       - name: Alert on dead links on weekly schedule
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (steps.lychee.outputs.exit_code != '0' || steps.hosts.outcome == 'failure')
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (steps.lychee.outputs.exit_code != '0' || steps.hosts.outcome == 'failure' || steps.proof.outcome == 'failure')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -74,6 +82,11 @@ jobs:
             tail -c 5000 hosts.log
             echo '```'
             echo
+            echo "### Protected payments proof table"
+            echo '```'
+            tail -c 3000 proof.log
+            echo '```'
+            echo
             echo "Please review these links and either fix them or add an exclusion to \`lychee.toml\`."
           } > body.md
 
@@ -88,7 +101,7 @@ jobs:
           fi
 
       - name: Fail on broken links or suspended hosts
-        if: steps.lychee.outputs.exit_code != '0' || steps.hosts.outcome == 'failure'
+        if: steps.lychee.outputs.exit_code != '0' || steps.hosts.outcome == 'failure' || steps.proof.outcome == 'failure'
         run: |
           echo "Documentation link validation failed!"
           if [ "${{ steps.lychee.outputs.exit_code }}" != "0" ]; then
@@ -96,5 +109,8 @@ jobs:
           fi
           if [ "${{ steps.hosts.outcome }}" = "failure" ]; then
             echo "- One or more project hosts are suspended or returning 5xx."
+          fi
+          if [ "${{ steps.proof.outcome }}" = "failure" ]; then
+            echo "- The protected-payments proof table no longer verifies."
           fi
           exit 1

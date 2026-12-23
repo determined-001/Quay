@@ -10,6 +10,8 @@ import {
   type OffRampPort,
   type OffRampQuote,
   type PaymentLink,
+  type ProtectedOrder,
+  type ProtectedOrderRepository,
   type OfframpRequirementTypes,
   type RailPort,
   type Seller,
@@ -339,7 +341,7 @@ interface Fixture {
   cancelRoute: Hono;
 }
 
-async function makeFixture(): Promise<Fixture> {
+async function makeFixture(protectedOrders?: ProtectedOrderRepository): Promise<Fixture> {
   const repo = new FakeLinkRepo();
   const hooks = new FakeWebhookRepo();
   enqueuedBy = hooks;
@@ -354,6 +356,7 @@ async function makeFixture(): Promise<Fixture> {
     createdAt: 1_700_000_000_000,
   });
   const service = new LinkService({
+    protectedOrders,
     links: repo,
     sellers,
     webhooks: hooks,
@@ -527,6 +530,33 @@ describe("LinkService.sweepExpired", () => {
 });
 
 // ---------- recordUnmatchedPayment tests -------------------------------------
+
+describe("protected links (1.27)", () => {
+  const protection = { acceptSecs: 3600, releaseSecs: 3600 };
+
+  it("keeps a link past its expiry while the contract holds money, and expires it afterwards", async () => {
+    let state: ProtectedOrder["state"] = "held";
+    const f = await makeFixture({
+      listByLink: async () => [{ state } as ProtectedOrder],
+    } as unknown as ProtectedOrderRepository);
+    await f.repo.save(link({ protection, expiresAt: 1_000 }));
+
+    expect(await f.service.sweepExpired(2_000)).toBe(0);
+    expect((await f.repo.findById("lnk_1"))!.status).toBe("active");
+
+    state = "reclaimed";
+    expect(await f.service.sweepExpired(3_000)).toBe(1);
+    expect((await f.repo.findById("lnk_1"))!.status).toBe("expired");
+  });
+
+  it("refuses to cash out money the contract has not released", async () => {
+    const f = await makeFixture();
+    await f.repo.save(link({ protection }));
+    await expect(
+      f.service.triggerCashOut("lnk_1", { targetCurrency: "NGN", payoutFields: {} }),
+    ).rejects.toMatchObject({ status: 409, message: "protected_funds_not_released" });
+  });
+});
 
 describe("LinkService.recordUnmatchedPayment", () => {
   it("fires payment.unmatched carrying link context and the offensive payment", async () => {

@@ -1,0 +1,12 @@
+stateDiagram-v2
+  [*] --> held
+  held --> held
+  held --> accepted
+  held --> refunded
+  held --> reclaimed
+  accepted --> accepted
+  accepted --> refunded
+  accepted --> released
+  refunded --> [*]
+  reclaimed --> [*]
+  released --> [*]
