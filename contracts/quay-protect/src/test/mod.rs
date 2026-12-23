@@ -1,4 +1,5 @@
 mod accept;
+mod auth;
 mod confirm;
 mod constructor;
 mod costs;
