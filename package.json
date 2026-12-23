@@ -24,6 +24,7 @@
     "e2e": "pnpm --filter @checkout/web e2e",
     "e2e:live": "pnpm --filter @checkout/web e2e:live",
     "check:no-server-signing": "node scripts/check-no-server-signing.mjs",
+    "check:contract-surface": "node scripts/check-contract-surface.mjs",
     "sweep": "node scripts/uptime-check.mjs && pnpm e2e:live",
     "preflight:mainnet": "node scripts/mainnet-preflight.mjs",
     "anchors": "node scripts/anchors.mjs",
