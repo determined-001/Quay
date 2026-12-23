@@ -42,7 +42,9 @@ function extractFunctionNames(specJson) {
   const names = [];
   for (const entry of specJson) {
     if (entry && typeof entry === "object") {
-      if (typeof entry.function === "string") names.push(entry.function);
+      // Stellar CLI 30: `[{ "function_v0": { "name": ... } }, { "udt_struct_v0": ... }]`.
+      if (entry.function_v0) names.push(entry.function_v0.name);
+      else if (typeof entry.function === "string") names.push(entry.function);
       else if (entry.type === "function" && typeof entry.name === "string") names.push(entry.name);
       else if (typeof entry.name === "string" && entry.function === undefined && entry.inputs !== undefined) {
         names.push(entry.name);
@@ -98,7 +100,8 @@ export function checkSource(files) {
 
     // Strip inline `#[cfg(test)] mod ...` trailing section if present.
     const testModIdx = file.content.indexOf("#[cfg(test)]");
-    const prod = testModIdx >= 0 ? file.content.slice(0, testModIdx) : file.content;
+    // Comments may say "no admin, no upgrade": only code is checked.
+    const prod = (testModIdx >= 0 ? file.content.slice(0, testModIdx) : file.content).replace(/\/\/.*$/gm, "");
     const lower = prod.toLowerCase();
 
     for (const token of FORBIDDEN_PATTERNS) {
@@ -114,7 +117,8 @@ export function checkSource(files) {
     let braceDepth = 0;
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      if (line.includes("fn __constructor")) {
+      // The constructor, and the one helper it calls to write the config.
+      if (line.includes("fn __constructor") || line.includes("fn save_config")) {
         inConstructor = true;
         braceDepth = 0;
       }

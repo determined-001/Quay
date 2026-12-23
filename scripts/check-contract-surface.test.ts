@@ -59,4 +59,15 @@ pub fn oops(env: Env) {
     ]);
     expect(findings.some((f) => f.includes("outside __constructor"))).toBe(true);
   });
+
+  it("reads the Stellar CLI 30 JSON shape, and ignores comments and the config helper", () => {
+    const spec = ALLOWED_FUNCTIONS.map((name) => ({ function_v0: { name, inputs: [] } }));
+    expect(checkInterface([...spec, { udt_struct_v0: { name: "Order" } }])).toEqual([]);
+    const content = `/// There is no admin, upgrade or pause.
+pub fn save_config(env: &Env, config: &Config) {
+    env.storage().instance().set(&DataKey::Config, config);
+}
+`;
+    expect(checkSource([{ path: "src/storage.rs", content }])).toEqual([]);
+  });
 });

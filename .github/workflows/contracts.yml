@@ -4,11 +4,13 @@ on:
   pull_request:
     paths:
       - "contracts/**"
+      - "scripts/check-contract-*.mjs"
       - ".github/workflows/contracts.yml"
   push:
     branches: [dev, main]
     paths:
       - "contracts/**"
+      - "scripts/check-contract-*.mjs"
       - ".github/workflows/contracts.yml"
 
 permissions:
@@ -79,6 +81,10 @@ jobs:
 
       - name: Build optimized wasm
         run: stellar contract build
+
+      - name: Check the contract surface
+        working-directory: .
+        run: node scripts/check-contract-surface.mjs
 
       - name: Record wasm size and SHA-256 hash
         run: |
