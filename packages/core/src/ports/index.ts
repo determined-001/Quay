@@ -1147,6 +1147,24 @@ export interface WatcherStateRepository {
   markProcessed(txHash: string, operationId: string, linkId: string | null): Promise<void>;
 }
 
+/** Last position the contract-event watcher has fully processed. Keyed by
+ *  contract; the RPC event cursor is an opaque string distinct from Horizon's
+ *  paging tokens, so it gets its own table (issue 4.73). */
+export interface ContractEventCursor {
+  cursor: string;
+  lastLedger: number;
+  lastLedgerClosedAt: number;
+}
+
+export interface ContractEventCursorRepository {
+  get(contractId: string): Promise<ContractEventCursor | null>;
+  set(contractId: string, position: ContractEventCursor): Promise<void>;
+  /** Compare-and-set: advances only when the stored cursor still equals
+   *  `from.cursor`. Returns false when someone else moved it first, so the
+   *  loser reloads instead of silently overwriting. */
+  advance(contractId: string, from: ContractEventCursor, to: ContractEventCursor): Promise<boolean>;
+}
+
 /** Session-JWT revocation, keyed by the token's own `jti` — logout and
  *  compromise both work by revoking a specific token id, not by invalidating
  *  every session for a seller. */
