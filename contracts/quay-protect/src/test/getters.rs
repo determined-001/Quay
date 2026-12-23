@@ -1,6 +1,5 @@
 //! Unit tests for `get_order` and `config` (issue 9.12 / #634).
 //!
-//! Drafted ahead of #625, #626, #627, and #636 merging on `dev`.
 
 use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _};
 use soroban_sdk::token::StellarAssetClient;
@@ -32,7 +31,14 @@ fn setup<'a>() -> (Env, QuayProtectClient<'a>, Address, Address, Address) {
 
     let contract = env.register(
         QuayProtect,
-        (&token_id, &CAP, &MIN_ACCEPT, &MAX_ACCEPT, &MIN_RELEASE, &MAX_RELEASE),
+        (
+            &token_id,
+            &CAP,
+            &MIN_ACCEPT,
+            &MAX_ACCEPT,
+            &MIN_RELEASE,
+            &MAX_RELEASE,
+        ),
     );
     let client = QuayProtectClient::new(&env, &contract);
 
@@ -51,18 +57,37 @@ fn config_returns_constructor_arguments_with_no_auth_or_events() {
     assert_eq!(cfg.min_release_secs, MIN_RELEASE);
     assert_eq!(cfg.max_release_secs, MAX_RELEASE);
     assert!(env.auths().is_empty());
-    assert!(env.events().all().is_empty());
+    assert!(env.events().all().events().is_empty());
 }
 
 #[test]
 fn get_order_returns_stored_order_and_not_found_for_unknown_id() {
     let (env, client, _token_id, buyer, seller) = setup();
     let unknown = BytesN::from_array(&env, &[99; 32]);
-    assert_eq!(client.try_get_order(&unknown), Err(Ok(Error::OrderNotFound)));
+    assert_eq!(
+        client.try_get_order(&unknown),
+        Err(Ok(Error::OrderNotFound))
+    );
     assert!(env.auths().is_empty());
 
     let id = BytesN::from_array(&env, &[1; 32]);
-    client.pay(&buyer, &seller, &id, &500, &MIN_ACCEPT, &MIN_RELEASE);
+    env.as_contract(&client.address, || {
+        crate::storage::save_order(
+            &env,
+            &id,
+            &crate::types::Order {
+                buyer: buyer.clone(),
+                seller: seller.clone(),
+                amount: 500,
+                remaining: 500,
+                state: OrderState::Held,
+                created_at: 1_700_000_000,
+                accept_deadline: 1_700_000_000 + MIN_ACCEPT,
+                release_secs: MIN_RELEASE,
+                release_at: None,
+            },
+        )
+    });
     let order = client.get_order(&id);
 
     assert_eq!(order.buyer, buyer);
