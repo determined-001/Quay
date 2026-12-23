@@ -1,4 +1,6 @@
 export * from "./asset";
+export * from "./explorer";
+export * from "./contract-amount";
 export * from "./normalize";
 export * from "./refund-destination";
 export * from "./horizon-client";
@@ -11,3 +13,6 @@ export * from "./rpc-query-events";
 export * from "./horizon-watcher";
 export * from "./streaming-horizon-watcher";
 export * from "./stellar-rail";
+export * from "./soroban-rpc";
+export * from "./protect-events";
+export * from "./sep7-tx";

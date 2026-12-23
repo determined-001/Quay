@@ -370,6 +370,7 @@ export async function createTestContainer(
       perAccountLag: new Map(),
       circuitBreakersOpen: 0,
     }),
+    getProtectWatcherMetrics: () => null,
     async tokenFor(sellerId: string, wallet: string) {
       const issued = await session.issue({ sub: wallet, sellerId });
       return issued.token;
