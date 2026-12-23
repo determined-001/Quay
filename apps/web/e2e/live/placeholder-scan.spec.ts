@@ -29,6 +29,7 @@ async function scan(html: string, where: string): Promise<void> {
 test("@live the landing page carries no placeholder strings", async ({ page }) => {
   await page.goto(liveWebUrl());
   await scan(await page.content(), liveWebUrl());
+  await expect(page.getByText("Where Quay is today")).toBeVisible();
 });
 
 test("@live the demo checkout and receipt carry no placeholder strings", async ({ page }) => {

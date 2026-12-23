@@ -1,5 +1,6 @@
 import { Asset, BASE_FEE, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
 import type { AssetRef } from "@checkout/core";
+import { buildSep7TxUri } from "./sep7-tx";
 
 // Derived from TransactionBuilder's own constructor rather than a guessed
 // "Account" type-export path — a Horizon.Server.loadAccount() result already
@@ -27,5 +28,5 @@ export function buildChangeTrustUri(
     .build();
 
   const xdr = tx.toXDR();
-  return `web+stellar:tx?xdr=${encodeURIComponent(xdr)}&network_passphrase=${encodeURIComponent(networkPassphrase)}`;
+  return buildSep7TxUri({ xdr, networkPassphrase });
 }

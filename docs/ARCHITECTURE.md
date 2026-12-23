@@ -387,6 +387,8 @@ send instead of a payment link): usually doesn't need a new port at all — chec
 
 ## Decisions
 
+**Why an escrow contract (`quay-protect`) after removing the attestation contract.** The attestation contract removed in `#191` (`fde65667`) restated facts the classic ledger already held; `quay-protect` enforces rules the classic ledger cannot (admin-free escrow with accept deadline, partial refunds, and permissionless reclaim). It ships off by default, capped at 50 USDC on mainnet, and **not yet audited**, and waits on the owner's legal review before mainnet enablement. See [docs/decisions/0003-escrow-contract-after-attestation.md](./decisions/0003-escrow-contract-after-attestation.md).
+
 **Why polling is the default watcher.** `HorizonWatcher` polls
 (`WATCH_POLL_MS`, default 6s) instead of subscribing to Horizon's SSE stream. Polling is
 restart-safe by construction — the persisted cursor means a crashed process picks up
