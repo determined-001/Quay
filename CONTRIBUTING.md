@@ -293,6 +293,25 @@ node scripts/check-project-hosts.mjs
 
 ---
 
+## Contracts
+
+Once `contracts/quay-protect` lands, run the same checks CI runs in
+[`.github/workflows/contracts.yml`](.github/workflows/contracts.yml) locally from
+`contracts/`:
+
+```bash
+cd contracts
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+stellar contract build
+```
+
+Commit any updated snapshot files under `contracts/quay-protect/test_snapshots/` —
+CI runs `git diff --exit-code -- contracts/` and fails on uncommitted snapshots.
+
+---
+
 ## Pull Request Guidelines
 
 - Branch from `dev` and open the PR against `dev`; keep PRs focused on a single concern.
