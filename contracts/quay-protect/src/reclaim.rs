@@ -1,15 +1,12 @@
 //! `reclaim` entry-point logic for `quay-protect` (issue 9.8 / #630).
 //!
-//! Drafted ahead of #625 (`Cargo.toml`, `src/lib.rs`, `src/storage.rs`), #627
-//! (`pay`), #628 (`accept`), and #636 (`Error`, draft PR #789) merging on
-//! `dev`. Once those land, call `reclaim::execute(...)` from
-//! `QuayProtect::reclaim(env, order_id)` in `src/lib.rs` (and emit
-//! `events::Reclaimed` in #633).
 
-use soroban_sdk::{token, BytesN, Env};
+use crate::{QuayProtect, QuayProtectArgs, QuayProtectClient};
+use soroban_sdk::{contractimpl, token, BytesN, Env};
 
 use crate::errors::Error;
-use crate::storage::{self, OrderState};
+use crate::storage;
+use crate::types::OrderState;
 
 /// Returns any remaining funds of an unaccepted order back to the stored buyer
 /// once the accept deadline has strictly passed (`now > accept_deadline`).
@@ -39,7 +36,7 @@ pub fn execute(env: Env, order_id: BytesN<32>) -> Result<(), Error> {
     order.state = OrderState::Reclaimed;
     storage::save_order(&env, &order_id, &order);
 
-    let config = storage::load_config(&env)?;
+    let config = storage::load_config(&env);
     token::TokenClient::new(&env, &config.token).transfer(
         &env.current_contract_address(),
         &order.buyer,
@@ -47,4 +44,12 @@ pub fn execute(env: Env, order_id: BytesN<32>) -> Result<(), Error> {
     );
 
     Ok(())
+}
+
+#[contractimpl]
+impl QuayProtect {
+    /// Returns an unaccepted order to its buyer after the accept deadline. Anyone may call it.
+    pub fn reclaim(env: Env, order_id: BytesN<32>) -> Result<(), Error> {
+        execute(env, order_id)
+    }
 }

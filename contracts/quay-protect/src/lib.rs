@@ -13,6 +13,7 @@ mod confirm;
 mod errors;
 mod getters;
 mod pay;
+mod reclaim;
 mod refund;
 mod storage;
 mod types;

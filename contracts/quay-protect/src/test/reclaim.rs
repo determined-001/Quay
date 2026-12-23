@@ -1,13 +1,12 @@
 //! Unit tests for `reclaim` (issue 9.8 / #630).
 //!
-//! Drafted ahead of #625, #627, #628, and #636 merging on `dev`.
 
 use soroban_sdk::testutils::{Address as _, Ledger as _};
 use soroban_sdk::token::{StellarAssetClient, TokenClient};
 use soroban_sdk::{Address, BytesN, Env};
 
 use crate::errors::Error;
-use crate::storage::OrderState;
+use crate::types::OrderState;
 use crate::{QuayProtect, QuayProtectClient};
 
 const CAP: i128 = 1_000_000_000;
@@ -16,7 +15,14 @@ const MAX_ACCEPT: u64 = 7 * 86_400;
 const MIN_RELEASE: u64 = 60;
 const MAX_RELEASE: u64 = 14 * 86_400;
 
-fn setup<'a>() -> (Env, QuayProtectClient<'a>, TokenClient<'a>, Address, Address, Address) {
+fn setup<'a>() -> (
+    Env,
+    QuayProtectClient<'a>,
+    TokenClient<'a>,
+    Address,
+    Address,
+    Address,
+) {
     let env = Env::default();
     env.ledger().set_timestamp(1_700_000_000);
 
@@ -33,7 +39,14 @@ fn setup<'a>() -> (Env, QuayProtectClient<'a>, TokenClient<'a>, Address, Address
 
     let contract = env.register(
         QuayProtect,
-        (&token_id, &CAP, &MIN_ACCEPT, &MAX_ACCEPT, &MIN_RELEASE, &MAX_RELEASE),
+        (
+            &token_id,
+            &CAP,
+            &MIN_ACCEPT,
+            &MAX_ACCEPT,
+            &MIN_RELEASE,
+            &MAX_RELEASE,
+        ),
     );
     let client = QuayProtectClient::new(&env, &contract);
 
@@ -51,7 +64,10 @@ fn reclaim_boundary_and_permissionless_execution() {
 
     // At exactly accept_deadline, reclaim fails.
     env.ledger().set_timestamp(start + 3_600);
-    assert_eq!(client.try_reclaim(&id), Err(Ok(Error::AcceptDeadlineNotPassed)));
+    assert_eq!(
+        client.try_reclaim(&id),
+        Err(Ok(Error::AcceptDeadlineNotPassed))
+    );
 
     // At accept_deadline + 1, reclaim succeeds with no auths required.
     env.mock_auths(&[]);
