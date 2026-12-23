@@ -1,4 +1,6 @@
 import { fromStroops, toStroops } from "./money";
+import type { AssetRef } from "./payment-link";
+import { protectedOrderViolations, type ProtectedOrder } from "./protected-order";
 
 // Folds `quay-protect` events into orders (1.16). `remaining` is always SET from the event, so a
 // replay cannot double-count, but it must still equal what the order and `amount` imply.
@@ -19,25 +21,10 @@ interface EventBase {
   remaining: string;
 }
 
-export type ProtectOrderEvent =
+export type ProtectEvent =
   | (EventBase & { kind: "paid"; acceptDeadline: number })
   | (EventBase & { kind: "accepted"; releaseAt: number })
   | (EventBase & { kind: "refunded" | "reclaimed" | "confirmed" | "released" });
-
-export interface FoldedOrder {
-  orderId: string;
-  contractId: string;
-  linkId: string | null;
-  seller: string;
-  buyer: string;
-  amount: string;
-  remaining: string;
-  state: "held" | "accepted" | "refunded" | "reclaimed" | "released";
-  acceptDeadline: number;
-  releaseAt: number | null;
-  acceptedAt: number | null;
-  lastEventId: string | null;
-}
 
 export type ProtectRejection =
   | "unknown_order"
@@ -50,15 +37,20 @@ export type ProtectRejection =
   | "outside_window";
 
 export type ApplyResult =
-  | { kind: "applied"; order: FoldedOrder }
+  | { kind: "applied"; order: ProtectedOrder }
   | { kind: "ignored"; reason: "replay" }
   | { kind: "rejected"; reason: ProtectRejection };
 
 const reject = (reason: ProtectRejection): ApplyResult => ({ kind: "rejected", reason });
 
+/**
+ * Applies one contract event. The input order is never changed. `asset` is the
+ * contract's configured token, which the events themselves do not carry.
+ */
 export function applyProtectEvent(
-  order: Readonly<FoldedOrder> | null,
-  event: ProtectOrderEvent,
+  order: Readonly<ProtectedOrder> | null,
+  event: ProtectEvent,
+  asset: AssetRef,
 ): ApplyResult {
   if (order?.lastEventId && event.id <= order.lastEventId) {
     return { kind: "ignored", reason: "replay" };
@@ -66,28 +58,37 @@ export function applyProtectEvent(
   const amount = toStroops(event.amount);
   const remaining = toStroops(event.remaining);
   const at = Math.floor(event.closedAt / 1000);
+  const applied = (next: ProtectedOrder): ApplyResult =>
+    protectedOrderViolations(next).length
+      ? reject("amount_mismatch")
+      : { kind: "applied", order: next };
 
   if (event.kind === "paid") {
     if (order) return reject("duplicate_order");
     if (amount === 0n || remaining !== amount) return reject("amount_mismatch");
-    const { orderId, contractId, seller, buyer, acceptDeadline, id } = event;
-    return {
-      kind: "applied",
-      order: {
-        orderId,
-        contractId,
-        seller,
-        buyer,
-        acceptDeadline,
-        linkId: null,
-        amount: event.amount,
-        remaining: event.remaining,
-        state: "held",
-        releaseAt: null,
-        acceptedAt: null,
-        lastEventId: id,
-      },
-    };
+    return applied({
+      orderId: event.orderId,
+      contractId: event.contractId,
+      linkId: null,
+      seller: event.seller,
+      buyer: event.buyer,
+      asset,
+      amount: event.amount,
+      remaining: event.remaining,
+      refundedTotal: "0",
+      releasedAmount: "0",
+      reclaimedAmount: "0",
+      state: "held",
+      paidAt: at,
+      acceptDeadline: event.acceptDeadline,
+      releaseSecs: null,
+      acceptedAt: null,
+      releaseAt: null,
+      closedAt: null,
+      lastEventId: event.id,
+      createdAt: event.closedAt,
+      updatedAt: event.closedAt,
+    });
   }
 
   if (!order) return reject("unknown_order");
@@ -96,10 +97,15 @@ export function applyProtectEvent(
   if (order.buyer !== event.buyer) return reject("buyer_mismatch");
 
   const held = toStroops(order.remaining);
-  const next = (patch: Partial<FoldedOrder>): ApplyResult => ({
-    kind: "applied",
-    order: { ...order, ...patch, remaining: fromStroops(remaining), lastEventId: event.id },
-  });
+  const next = (patch: Partial<ProtectedOrder>): ApplyResult =>
+    applied({
+      ...order,
+      ...patch,
+      remaining: fromStroops(remaining),
+      closedAt: remaining === 0n ? at : order.closedAt,
+      lastEventId: event.id,
+      updatedAt: event.closedAt,
+    });
 
   switch (event.kind) {
     case "accepted":
@@ -112,12 +118,15 @@ export function applyProtectEvent(
       if (amount === 0n || amount > held || remaining !== held - amount) {
         return reject("amount_mismatch");
       }
-      return next({ state: remaining === 0n ? "refunded" : order.state });
+      return next({
+        state: remaining === 0n ? "refunded" : order.state,
+        refundedTotal: fromStroops(toStroops(order.refundedTotal) + amount),
+      });
     case "reclaimed":
       if (order.state !== "held") return reject("illegal_transition");
       if (at <= order.acceptDeadline) return reject("outside_window");
       if (amount !== held || remaining !== 0n) return reject("amount_mismatch");
-      return next({ state: "reclaimed" });
+      return next({ state: "reclaimed", reclaimedAmount: event.amount });
     case "confirmed":
     case "released":
       if (order.state !== "accepted") return reject("illegal_transition");
@@ -125,7 +134,7 @@ export function applyProtectEvent(
         return reject("outside_window");
       }
       if (amount !== held || remaining !== 0n) return reject("amount_mismatch");
-      return next({ state: "released" });
+      return next({ state: "released", releasedAmount: event.amount });
   }
 }
 
@@ -141,7 +150,7 @@ export interface PreparedPayCandidate {
 
 /** The link a `paid` event belongs to, only on an exact match. The contract holds USDC only. */
 export function matchPaidEvent(
-  event: ProtectOrderEvent,
+  event: ProtectEvent,
   candidate: PreparedPayCandidate | null,
 ): string | null {
   const matches =
@@ -155,12 +164,12 @@ export function matchPaidEvent(
   return matches ? candidate.linkId : null;
 }
 
-export function reduceProtectEvents(events: readonly ProtectOrderEvent[]) {
-  const orders = new Map<string, FoldedOrder>();
+export function reduceProtectEvents(events: readonly ProtectEvent[], asset: AssetRef) {
+  const orders = new Map<string, ProtectedOrder>();
   const rejections: Array<{ eventId: string; reason: ProtectRejection }> = [];
   const byId = new Map(events.map((event) => [event.id, event]));
   for (const event of [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
-    const result = applyProtectEvent(orders.get(event.orderId) ?? null, event);
+    const result = applyProtectEvent(orders.get(event.orderId) ?? null, event, asset);
     if (result.kind === "applied") orders.set(event.orderId, result.order);
     if (result.kind === "rejected") rejections.push({ eventId: event.id, reason: result.reason });
   }
