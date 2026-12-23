@@ -26,6 +26,7 @@ import { requestContext } from "./request-context";
 import { buildAuthMiddleware, apiKeyRateLimitKey } from "./middleware/auth";
 import { installErrorHandler } from "./error-handler";
 import { startRefundPoller } from "./worker/watcher-loop";
+import { startProtectWatcher } from "./worker/protect-watcher";
 import { buildReadyPayload } from "./ready";
 
 const SHUTDOWN_TIMEOUT_MS = env.shutdownTimeoutMs;
@@ -272,6 +273,12 @@ async function main(): Promise<void> {
     logger,
   });
 
+  // Contract events for protected orders (4.73): off unless the flag is on and a
+  // contract is configured, and never in e2e mode.
+  const stopProtectWatcher = container.protectWatcher
+    ? startProtectWatcher(container.protectWatcher, env.protectPollMs, { enabled: !env.e2eTestMode, logger })
+    : () => {};
+
   let server: ReturnType<typeof serve> | undefined = serve({ fetch: app.fetch, port: env.apiPort }, (info) => {
     logger.info(
       {
@@ -306,6 +313,7 @@ async function main(): Promise<void> {
       void (async () => {
         try {
           stopRefundPoller();
+          stopProtectWatcher();
           await container.stop();
         } catch (err) {
           logger.warn({ event: "api.shutdown.stop_failed", err }, "container stop failed during shutdown");

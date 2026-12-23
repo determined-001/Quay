@@ -52,6 +52,9 @@ importers:
       '@checkout/offramp':
         specifier: workspace:*
         version: link:../../packages/offramp
+      '@checkout/soroban':
+        specifier: workspace:*
+        version: link:../../packages/soroban
       '@checkout/stellar':
         specifier: workspace:*
         version: link:../../packages/stellar

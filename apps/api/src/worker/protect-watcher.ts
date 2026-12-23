@@ -1,123 +1,131 @@
-// Ingests `quay-protect` events and moves each order exactly once (4.73). The contract decides
-// state; every value is copied from the event, never computed, which is what makes a replay
-// harmless. The repository, cursor, event source and transition rules are passed in.
+// Ingests `quay-protect` events and moves each order exactly once (4.73). The
+// contract decides state; values are copied from the event, never computed, which
+// is what makes a replay harmless.
+import {
+  applyProtectEvent,
+  NOOP_LOGGER,
+  toStroops,
+  type AssetRef,
+  type LinkRepository,
+  type Logger,
+  type ProtectedOrder,
+  type ProtectedOrderRepository,
+  type ProtectedPreparedTxRepository,
+  type ProtectEvent,
+} from "@checkout/core";
+import type { ProtectPollSummary } from "@checkout/stellar";
 
-export interface WatcherEvent {
-  id: string;
-  kind: "paid" | "accepted" | "refunded" | "reclaimed" | "confirmed" | "released";
-  orderId: string;
-  seller: string;
-  amount: string;
+export interface ProtectWatcherDeps {
+  /** `ProtectEventPoller` (2.20): saves the cursor only after `handle` succeeds. */
+  poller: { pollOnce(handle: (events: ProtectEvent[]) => Promise<void>): Promise<ProtectPollSummary> };
+  orders: ProtectedOrderRepository;
+  prepared: Pick<ProtectedPreparedTxRepository, "findByOrderId">;
+  links: Pick<LinkRepository, "findById">;
+  linkService: { applyProtectedTransition(order: ProtectedOrder, event: ProtectEvent): Promise<void> };
+  /** The contract's token; events do not carry it. */
+  asset: AssetRef;
+  logger?: Logger;
+  now?: () => number;
 }
 
-export interface PreparedPay {
-  linkId: string;
+/** Stops the page, so the cursor stays and the event is read again (gaps: 4.89). */
+export class ProtectEventRejectedError extends Error {
+  constructor(eventId: string, reason: string) {
+    super(`protect event ${eventId} rejected: ${reason}`);
+    this.name = "ProtectEventRejectedError";
+  }
 }
 
-export interface WatcherLink {
-  id: string;
-  destination: string;
-  amount: string;
-  assetCode: string;
-}
-
-export interface ProtectWatcherDeps<E extends WatcherEvent, O extends { linkId: string | null }> {
-  loadCursor(): Promise<string>;
-  /** One page from the cursor. */
-  fetchPage(cursor: string): Promise<{ events: E[]; cursor: string }>;
-  /** Never past an event that was not stored. */
-  advanceCursor(cursor: string): Promise<void>;
-  loadOrder(orderId: string): Promise<O | null>;
-  /** The 1.16 rules. */
-  apply(
-    order: O | null,
-    event: E,
-  ): { kind: "applied"; order: O } | { kind: "ignored" } | { kind: "rejected"; reason: string };
-  applyEvent(order: O, event: E): Promise<void>;
-  findPreparedPay(orderId: string): Promise<PreparedPay | null>;
-  findLink(linkId: string): Promise<WatcherLink | null>;
-  hasPaidOrder(linkId: string, exceptOrderId: string): Promise<boolean>;
-  setLink(orderId: string, linkId: string, duplicate: boolean): Promise<void>;
-  /** Link status changes for a matched, non-duplicate order (1.27). Must be idempotent. */
-  applyToLink(order: O, event: E): Promise<void>;
-  logger: { warn(message: string, fields: object): void };
-}
-
-/** Decimal strings compared without trailing zeros, so "10" equals "10.0000000". */
-const canonical = (amount: string) =>
-  amount.includes(".") ? amount.replace(/0+$/, "").replace(/\.$/, "") : amount;
-
-export class ProtectWatcher<E extends WatcherEvent, O extends { linkId: string | null }> {
+export class ProtectWatcher {
   private running = false;
+  private caughtUpAt: number;
+  private lastLedger: number | null = null;
 
-  constructor(private readonly deps: ProtectWatcherDeps<E, O>) {}
+  constructor(private readonly deps: ProtectWatcherDeps) {
+    this.caughtUpAt = this.now();
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  /** Seconds since the watcher last reached the end of the event stream. */
+  getLagSeconds(): number {
+    return Math.max(0, Math.floor((this.now() - this.caughtUpAt) / 1000));
+  }
+
+  getLastLedger(): number | null {
+    return this.lastLedger;
+  }
 
   async runOnce(): Promise<void> {
     if (this.running) return;
     this.running = true;
     try {
-      const page = await this.deps.fetchPage(await this.deps.loadCursor());
-      for (const event of page.events) {
-        if (!(await this.ingest(event))) return; // the cursor stays, so the page is read again
-      }
-      await this.deps.advanceCursor(page.cursor);
+      const summary = await this.deps.poller.pollOnce(async (events) => {
+        for (const event of events) await this.ingest(event);
+      });
+      this.lastLedger = Number(BigInt(summary.cursor.split("-")[0]!) >> 32n);
+      if (summary.caughtUp) this.caughtUpAt = this.now();
     } finally {
       this.running = false;
     }
   }
 
-  private async ingest(event: E): Promise<boolean> {
-    const { deps } = this;
-    const current = await deps.loadOrder(event.orderId);
-    const result = deps.apply(current, event);
+  private async ingest(event: ProtectEvent): Promise<void> {
+    const { orders, asset, logger = NOOP_LOGGER } = this.deps;
+    const stored = await orders.findByOrderId(event.orderId);
+    const result = applyProtectEvent(stored, event, asset);
     if (result.kind === "rejected") {
-      deps.logger.warn("protect.event.rejected", { eventId: event.id, reason: result.reason });
-      return false;
+      logger.warn({ eventId: event.id, orderId: event.orderId, reason: result.reason }, "protect.event.rejected");
+      throw new ProtectEventRejectedError(event.id, result.reason);
     }
-    const order = result.kind === "applied" ? result.order : current;
-    if (result.kind === "applied") await deps.applyEvent(result.order, event);
-    if (!order) return true;
+    if (result.kind === "applied") await orders.applyEvent(event, result.order);
+    const order = result.kind === "applied" ? result.order : stored;
+    if (!order) return;
 
-    // Linking is retried on replay too: a crash after storing a `paid` event must not leave
-    // its order unlinked for good.
-    let linkId = order.linkId;
-    if (event.kind === "paid" && linkId === null) linkId = await this.link(event);
-    if (linkId !== null && !(await deps.hasPaidOrder(linkId, event.orderId))) {
-      await deps.applyToLink(order, event);
-    }
-    return true;
+    // Both steps below run again on a replay, so a crash between storing an
+    // event and acting on it cannot leave the order unlinked for good.
+    const linkId = order.linkId ?? (event.kind === "paid" ? await this.match(event) : null);
+    if (!linkId || (await orders.isDuplicate(event.orderId))) return;
+    await this.deps.linkService.applyProtectedTransition({ ...order, linkId }, event);
   }
 
-  /** Returns the link id when this order became the link's first matched order. */
-  private async link(event: E): Promise<string | null> {
-    const { deps } = this;
-    const prepared = await deps.findPreparedPay(event.orderId);
-    if (!prepared) return null; // made outside Quay
-    const link = await deps.findLink(prepared.linkId);
+  /** Links a `paid` order to the link Quay prepared it for, when the two agree. */
+  private async match(event: ProtectEvent): Promise<string | null> {
+    const { prepared, links, orders, asset, logger = NOOP_LOGGER } = this.deps;
+    const pay = await prepared.findByOrderId(event.orderId, "pay");
+    if (!pay) return null; // made directly on the contract
+    const link = await links.findById(pay.linkId);
     if (
       !link ||
       link.destination !== event.seller ||
-      canonical(link.amount) !== canonical(event.amount) ||
-      link.assetCode !== "USDC"
+      toStroops(link.amount) !== toStroops(event.amount) ||
+      link.asset.code !== asset.code ||
+      link.asset.issuer !== asset.issuer
     ) {
-      deps.logger.warn("protect.order.mismatch", { eventId: event.id, linkId: prepared.linkId });
+      logger.warn({ eventId: event.id, orderId: event.orderId, linkId: pay.linkId }, "protect.order.mismatch");
       return null;
     }
-    const duplicate = await deps.hasPaidOrder(link.id, event.orderId);
-    await deps.setLink(event.orderId, link.id, duplicate);
-    return duplicate ? null : link.id;
+    const duplicate = (await orders.listByLink(link.id)).some(
+      (other) =>
+        other.orderId !== event.orderId &&
+        (other.state === "held" || other.state === "accepted" || other.state === "released"),
+    );
+    await orders.setLink(event.orderId, link.id, duplicate);
+    return link.id;
   }
 }
 
-/** No timer when disabled, and ticks never overlap (`runOnce` guards itself). */
+/** No timer when disabled; `runOnce` itself keeps ticks from overlapping. */
 export function startProtectWatcher(
-  watcher: { runOnce(): Promise<void> },
+  watcher: Pick<ProtectWatcher, "runOnce">,
   intervalMs: number,
-  { enabled, logger }: { enabled: boolean; logger: { error(message: string, fields: object): void } },
-): { stop(): void } {
-  if (!enabled) return { stop: () => {} };
+  { enabled, logger = NOOP_LOGGER }: { enabled: boolean; logger?: Logger },
+): () => void {
+  if (!enabled) return () => {};
   const timer = setInterval(() => {
-    watcher.runOnce().catch((error) => logger.error("protect.watcher.failed", { error: String(error) }));
+    watcher.runOnce().catch((err) => logger.error({ err }, "protect.watcher.failed"));
   }, intervalMs);
-  return { stop: () => clearInterval(timer) };
+  return () => clearInterval(timer);
 }

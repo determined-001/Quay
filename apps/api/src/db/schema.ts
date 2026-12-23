@@ -206,6 +206,23 @@ export const protectedOrderEvents = sqliteTable("protected_order_events", {
   index("protected_order_events_notified_at_idx").on(table.notifiedAt),
 ]);
 
+/** Transactions prepared for a wallet to sign (4.76). A `pay` row is how the
+ *  worker knows which link an on-chain order belongs to. */
+export const protectedPreparedTxs = sqliteTable("protected_prepared_txs", {
+  id: text("id").primaryKey(),
+  linkId: text("link_id").notNull(),
+  orderId: text("order_id").notNull(),
+  action: text("action").notNull(),
+  source: text("source").notNull(),
+  amount: text("amount"),
+  unsignedTxHash: text("unsigned_tx_hash").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+  submittedTxHash: text("submitted_tx_hash"),
+  createdAt: integer("created_at").notNull(),
+}, (table) => [
+  index("protected_prepared_txs_order_id_idx").on(table.orderId, table.action),
+]);
+
 export const webhooks = sqliteTable("webhooks", {
   id: text("id").primaryKey(),
   sellerId: text("seller_id").notNull(),

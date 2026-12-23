@@ -419,6 +419,11 @@ export const env = {
   // Protected payments (issues 4.85 / 8.39). Off unless explicitly switched
   // on: "1" or "true". /ready reports the protect watcher's lag only when
   // this is on; the fields never change readiness `ok`.
+  // The quay-protect contract the event watcher follows, how often it polls,
+  // and the Soroban RPC it reads from (testnet has a public default).
+  protectContractId: process.env.PROTECT_CONTRACT_ID?.trim() || undefined,
+  protectPollMs: num("PROTECT_POLL_MS", 6000),
+  sorobanRpcUrl: process.env.SOROBAN_RPC_URL?.trim() || undefined,
   protectedPaymentsEnabled:
     process.env.PROTECTED_PAYMENTS_ENABLED === "1" || process.env.PROTECTED_PAYMENTS_ENABLED === "true",
   // Which assets a buyer may pay a link with through a path payment (issue

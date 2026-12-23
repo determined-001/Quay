@@ -48,6 +48,8 @@ import type {
   ProtectedOrder,
   ProtectedOrderRepository,
   ProtectedOrderState,
+  ProtectedPreparedTx,
+  ProtectedPreparedTxRepository,
   ProtectEvent,
 } from "@checkout/core";
 import { assertRefundTransition, InvalidCursorError } from "@checkout/core";
@@ -77,6 +79,7 @@ import {
   invoiceCounters,
   protectedOrders,
   protectedOrderEvents,
+  protectedPreparedTxs,
 } from "../db/schema";
 import { ProfileFieldRejectedError, fromStroops, sep9Field, toStroops } from "@checkout/core";
 import { newId } from "../services/ids";
@@ -663,6 +666,15 @@ export class DrizzleProtectedOrderRepository implements ProtectedOrderRepository
     await this.db.update(protectedOrders).set({ linkId, duplicate }).where(eq(protectedOrders.orderId, orderId));
   }
 
+  async isDuplicate(orderId: string): Promise<boolean> {
+    const rows = await this.db
+      .select({ duplicate: protectedOrders.duplicate })
+      .from(protectedOrders)
+      .where(eq(protectedOrders.orderId, orderId))
+      .limit(1);
+    return rows[0]?.duplicate ?? false;
+  }
+
   async countMatchedBySeller(seller: string, contractId: string): Promise<number> {
     const rows = await this.db
       .select({ count: sql<number>`count(*)` })
@@ -697,6 +709,34 @@ export class DrizzleProtectedOrderRepository implements ProtectedOrderRepository
       .orderBy(desc(protectedOrderEvents.eventId))
       .limit(options.limit ?? 100);
     return rows.map((r) => rowToProtectEvent(r.event));
+  }
+}
+
+/** Prepared protected-payment transactions in libSQL (issue 4.76). */
+export class DrizzleProtectedPreparedTxRepository implements ProtectedPreparedTxRepository {
+  constructor(private readonly db: DB) {}
+
+  async create(tx: ProtectedPreparedTx): Promise<void> {
+    await this.db.insert(protectedPreparedTxs).values(tx);
+  }
+
+  async findById(id: string): Promise<ProtectedPreparedTx | null> {
+    const rows = await this.db.select().from(protectedPreparedTxs).where(eq(protectedPreparedTxs.id, id)).limit(1);
+    return (rows[0] as ProtectedPreparedTx | undefined) ?? null;
+  }
+
+  async findByOrderId(orderId: string, action: ProtectedPreparedTx["action"]): Promise<ProtectedPreparedTx | null> {
+    const rows = await this.db
+      .select()
+      .from(protectedPreparedTxs)
+      .where(and(eq(protectedPreparedTxs.orderId, orderId), eq(protectedPreparedTxs.action, action)))
+      .orderBy(desc(protectedPreparedTxs.createdAt))
+      .limit(1);
+    return (rows[0] as ProtectedPreparedTx | undefined) ?? null;
+  }
+
+  async setSubmitted(id: string, txHash: string): Promise<void> {
+    await this.db.update(protectedPreparedTxs).set({ submittedTxHash: txHash }).where(eq(protectedPreparedTxs.id, id));
   }
 }
 

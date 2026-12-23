@@ -923,6 +923,30 @@ export interface RefundRepository {
   ): Promise<boolean>;
 }
 
+/** A transaction Quay prepared for a wallet to sign (4.76). */
+export interface ProtectedPreparedTx {
+  id: string;
+  linkId: string;
+  /** 64 lowercase hex chars. */
+  orderId: string;
+  action: "pay" | "accept" | "refund" | "release" | "reclaim" | "confirm";
+  source: string;
+  amount: string | null;
+  unsignedTxHash: string;
+  /** Epoch ms. */
+  expiresAt: number;
+  submittedTxHash: string | null;
+  createdAt: number;
+}
+
+export interface ProtectedPreparedTxRepository {
+  create(tx: ProtectedPreparedTx): Promise<void>;
+  findById(id: string): Promise<ProtectedPreparedTx | null>;
+  /** The newest transaction prepared for this order and action. */
+  findByOrderId(orderId: string, action: ProtectedPreparedTx["action"]): Promise<ProtectedPreparedTx | null>;
+  setSubmitted(id: string, txHash: string): Promise<void>;
+}
+
 /**
  * Quay's copy of protected orders and the contract events behind them (4.71).
  * The contract is the source of truth; nothing here decides a transition.
@@ -945,6 +969,8 @@ export interface ProtectedOrderRepository {
    */
   applyEvent(event: ProtectEvent, next: ProtectedOrder): Promise<{ inserted: boolean }>;
   setLink(orderId: string, linkId: string, duplicate: boolean): Promise<void>;
+  /** True for a second matched order on a link that already had one. */
+  isDuplicate(orderId: string): Promise<boolean>;
   /** Orders of this seller that match one of their links. */
   countMatchedBySeller(seller: string, contractId: string): Promise<number>;
   /** Events of matched orders, newest first. `before` is an event id. */
