@@ -308,3 +308,76 @@ export function setupSteps(input: {
   }
   return steps;
 }
+
+// ── Filters and urgency sorting for the Protected orders page (issue 5.65) ───
+
+export type ProtectedOrderRowState = "held" | "accepted" | "refunded" | "reclaimed" | "released";
+
+export type ProtectedFilter = "all" | ProtectedOrderRowState;
+
+export const PROTECTED_FILTERS: ProtectedFilter[] = [
+  "all",
+  "held",
+  "accepted",
+  "refunded",
+  "reclaimed",
+  "released",
+];
+
+export const PROTECTED_FILTER_LABEL: Record<ProtectedFilter, string> = {
+  all: "All",
+  held: "Held",
+  accepted: "Accepted",
+  refunded: "Refunded",
+  reclaimed: "Reclaimed",
+  released: "Released",
+};
+
+export interface ProtectedOrderSummaryInput {
+  state: ProtectedOrderRowState;
+  acceptDeadline: number;
+  releaseAt?: number | null;
+}
+
+export function matchesProtectedFilter(
+  order: Pick<ProtectedOrderSummaryInput, "state">,
+  filter: ProtectedFilter,
+): boolean {
+  if (filter === "all") return true;
+  return order.state === filter;
+}
+
+export function protectedFilterCounts(
+  orders: ReadonlyArray<Pick<ProtectedOrderSummaryInput, "state">>,
+): Record<ProtectedFilter, number> {
+  const counts: Record<ProtectedFilter, number> = {
+    all: 0,
+    held: 0,
+    accepted: 0,
+    refunded: 0,
+    reclaimed: 0,
+    released: 0,
+  };
+  for (const o of orders) {
+    counts.all += 1;
+    counts[o.state] += 1;
+  }
+  return counts;
+}
+
+/**
+ * Orders protected orders by seller urgency:
+ *  1. `held` orders first, sorted by soonest `acceptDeadline`.
+ *  2. `accepted` orders next, sorted by soonest `releaseAt`.
+ *  3. Terminal orders (`refunded`, `reclaimed`, `released`) last.
+ */
+export function byUrgency<T extends ProtectedOrderSummaryInput>(orders: ReadonlyArray<T>): T[] {
+  const rank = (s: ProtectedOrderRowState) => (s === "held" ? 0 : s === "accepted" ? 1 : 2);
+  return [...orders].sort((a, b) => {
+    const r = rank(a.state) - rank(b.state);
+    if (r !== 0) return r;
+    if (a.state === "held") return a.acceptDeadline - b.acceptDeadline;
+    if (a.state === "accepted") return (a.releaseAt ?? Infinity) - (b.releaseAt ?? Infinity);
+    return 0;
+  });
+}
