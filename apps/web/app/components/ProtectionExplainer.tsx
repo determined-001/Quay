@@ -60,7 +60,7 @@ export function ProtectionExplainer({
   protection,
   enabled,
   payable,
-  guideHref = "/docs/buyer-guide",
+  guideHref = "https://github.com/determined-001/Quay/blob/dev/docs/BUYER-PROTECTED-PAYMENTS.md",
 }: ProtectionExplainerProps) {
   if (!shouldShowProtectionExplainer({ protection, enabled, payable })) {
     return null;
