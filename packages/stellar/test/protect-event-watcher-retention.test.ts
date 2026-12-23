@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ProtectEventWatcher,
-  type ProtectEvent,
+  type RetainedEvent,
   type ProtectEventGap,
   type ProtectEventRpc,
 } from "../src/protect-event-watcher";
@@ -11,7 +11,7 @@ import {
   type QueryEventsPage,
 } from "../src/rpc-query-events";
 
-interface TestEvent extends ProtectEvent {
+interface TestEvent extends RetainedEvent {
   id: string;
   ledger: number;
   payload: string;

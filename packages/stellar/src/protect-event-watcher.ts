@@ -4,7 +4,7 @@ import type {
 } from "./rpc-query-events";
 import { createRpcQueryEventsClient } from "./rpc-query-events";
 
-export interface ProtectEvent {
+export interface RetainedEvent {
   id?: string;
   ledger?: number;
   cursor?: string;
@@ -17,18 +17,19 @@ export interface ProtectEventHealth {
   ledgerRetentionWindow?: number;
 }
 
-export interface ProtectEventPage<Event extends ProtectEvent = ProtectEvent> {
+export interface ProtectEventPage<Event extends RetainedEvent = RetainedEvent> {
   events: Event[];
   cursor?: string;
 }
 
-export interface ProtectEventRpc<Event extends ProtectEvent = ProtectEvent> {
+export interface ProtectEventRpc<Event extends RetainedEvent = RetainedEvent> {
   getHealth(): Promise<ProtectEventHealth>;
-  getEvents(input: {
-    startLedger: number;
-    cursor?: string;
-    contractId: string;
-  }): Promise<ProtectEventPage<Event>>;
+  getEvents(
+    input: { contractId: string } & (
+      | { startLedger: number; cursor?: never }
+      | { cursor: string; startLedger?: never }
+    ),
+  ): Promise<ProtectEventPage<Event>>;
 }
 
 export interface ProtectEventGap {
@@ -41,7 +42,7 @@ export interface ProtectEventGapStore {
 }
 
 export interface ProtectEventWatcherOptions<
-  RpcEvent extends ProtectEvent,
+  RpcEvent extends RetainedEvent,
   DecodedEvent,
 > {
   rpc: ProtectEventRpc<RpcEvent>;
@@ -62,7 +63,7 @@ export interface ProtectEventWatcherOptions<
 }
 
 export type ProtectEventPollResult<
-  RpcEvent extends ProtectEvent,
+  RpcEvent extends RetainedEvent,
   DecodedEvent,
 > =
   | {
@@ -81,7 +82,7 @@ const DEFAULT_ARCHIVE_PAGE_SIZE = 1_000;
  * and order reconciliation.
  */
 export class ProtectEventWatcher<
-  RpcEvent extends ProtectEvent,
+  RpcEvent extends RetainedEvent,
   DecodedEvent,
 > {
   private readonly options: ProtectEventWatcherOptions<RpcEvent, DecodedEvent>;
@@ -142,8 +143,7 @@ export class ProtectEventWatcher<
 
     try {
       const page = await rpc.getEvents({
-        startLedger,
-        ...(startLedger === cursorLedger + 1 ? { cursor } : {}),
+        ...(startLedger === cursorLedger + 1 ? { cursor } : { startLedger }),
         contractId: this.options.contractId,
       });
       const events = await this.handlePage(page.events, archiveDuplicateIds);
