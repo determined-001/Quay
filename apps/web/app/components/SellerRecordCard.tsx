@@ -1,107 +1,63 @@
 import Link from "next/link";
-
-export interface SellerRecordCounts {
-  paid: number;
-  accepted: number;
-  refunded: number;
-  reclaimed: number;
-  released: number;
-  firstEventAt?: number | string | null;
-}
+import type { PublicSellerRecord, SellerRecordKind } from "../../lib/api";
 
 export interface SellerRecordCardProps {
   address: string;
-  record: SellerRecordCounts;
+  record: Pick<PublicSellerRecord, "counts" | "firstSeenAt">;
   compact?: boolean;
-  methodHref?: string;
 }
 
-type RecordRowKey = "paid" | "accepted" | "refunded" | "reclaimed" | "released";
+const ROWS: readonly { kind: SellerRecordKind; label: (n: number) => string }[] = [
+  { kind: "paid", label: (n) => `Paid ${n} ${n === 1 ? "time" : "times"}` },
+  { kind: "accepted", label: (n) => `Accepted ${n}` },
+  { kind: "refunded", label: (n) => `Refunded ${n}` },
+  { kind: "reclaimed", label: (n) => `Reclaimed by ${n === 1 ? "buyer" : "buyers"} ${n}` },
+  { kind: "released", label: (n) => `Released ${n}` },
+];
 
-function rowLabel(key: RecordRowKey, count: number): string {
-  switch (key) {
-    case "paid":
-      return count === 1 ? "Paid 1 time" : `Paid ${count} times`;
-    case "accepted":
-      return `Accepted ${count}`;
-    case "refunded":
-      return `Refunded ${count}`;
-    case "reclaimed":
-      return count === 1 ? "Reclaimed by buyer 1" : `Reclaimed by buyers ${count}`;
-    case "released":
-      return `Released ${count}`;
-  }
-}
-
-function rowAriaLabel(label: string, count: number): string {
-  return count === 1
-    ? `${label}: see the 1 transaction`
-    : `${label}: see the ${count} transactions`;
-}
-
-function formatSinceDate(value?: number | string | null): string | null {
-  if (value === null || value === undefined || value === "") return null;
-  const date = typeof value === "number" ? new Date(value < 1e12 ? value * 1000 : value) : new Date(value);
+function sinceDate(value: string | null): string | null {
+  if (!value) return null;
+  const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  return date.toLocaleDateString("en-GB", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
 }
 
-const ROW_KEYS: readonly RecordRowKey[] = ["paid", "accepted", "refunded", "reclaimed", "released"];
-
-/**
- * Displays a seller's factual counts from the `quay-protect` contract.
- * Intentionally contains no percentages, ratings, stars, or grading colors.
- */
-export function SellerRecordCard({
-  address,
-  record,
-  compact = false,
-  methodHref = "/docs/seller-record-method",
-}: SellerRecordCardProps) {
-  const since = formatSinceDate(record.firstEventAt);
+/** A seller's counts from the `quay-protect` contract: facts only, no grading. */
+export function SellerRecordCard({ address, record, compact = false }: SellerRecordCardProps) {
+  const since = sinceDate(record.firstSeenAt);
+  const page = `/s/${encodeURIComponent(address)}`;
 
   return (
     <section
-      className="pay-choice"
+      className={compact ? "seller-record seller-record--compact" : "seller-record"}
       aria-label="This seller's record with protected payments"
-      style={{ textAlign: "left", marginTop: compact ? 8 : 12 }}
     >
-      <p style={{ margin: "0 0 8px", fontWeight: 600 }}>
-        This seller&apos;s record with protected payments
-      </p>
-      <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
-        {ROW_KEYS.map((key) => {
-          const count = record[key];
-          const label = rowLabel(key, count);
-          const href = `/s/${encodeURIComponent(address)}?show=${key}`;
+      <p className="seller-record__title">This seller&apos;s record with protected payments</p>
+      <ul>
+        {ROWS.map(({ kind, label }) => {
+          const count = record.counts[kind];
+          const text = label(count);
           return (
-            <li key={key} className="receipt-row" style={{ padding: compact ? "4px 0" : "6px 0" }}>
+            <li key={kind}>
               <Link
-                href={href}
-                aria-label={rowAriaLabel(label, count)}
-                className="explorer-link"
-                style={{ display: "flex", justifyContent: "space-between", width: "100%" }}
+                href={`${page}?show=${kind}`}
+                className="receipt-row explorer-link"
+                aria-label={`${text}: see the ${count} ${count === 1 ? "transaction" : "transactions"}`}
               >
-                <span>{label}</span>
-                <span className="mono" style={{ fontVariantNumeric: "tabular-nums" }}>
-                  {count}
-                </span>
+                <span>{text}</span>
+                <span className="mono">{count}</span>
               </Link>
             </li>
           );
         })}
       </ul>
-      <p className="muted" style={{ margin: "8px 0 0", fontSize: 12 }}>
+      <p className="muted seller-record__note">
         {since ? `Counted from the contract on Stellar since ${since}. ` : ""}
-        These are counts of on-chain facts, not a rating. They include only payments made through
-        this seller&apos;s Quay links, and a seller who pays their own links can still raise them.{" "}
-        <a href={methodHref} className="explorer-link">
+        These are counts of on-chain facts, not a rating. They include only payments made through this
+        seller&apos;s Quay links, and a seller who pays their own links can still raise them.{" "}
+        <Link href={`${page}#how-counted`} className="explorer-link">
           How this is counted
-        </a>
+        </Link>
       </p>
     </section>
   );
