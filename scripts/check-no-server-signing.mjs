@@ -37,7 +37,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const ROOT = resolve(HERE, "..");
 
 /** The trees that must contain no server-side signing path. */
-export const SCANNED_DIRS = ["apps/api/src", "packages/offramp/src"];
+export const SCANNED_DIRS = ["apps/api/src", "packages/offramp/src", "packages/stellar/src"];
 
 /**
  * What counts as "this process holds a key and signs with it".

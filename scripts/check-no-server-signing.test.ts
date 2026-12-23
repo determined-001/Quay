@@ -128,7 +128,7 @@ describe("staleAllowlist", () => {
     for (const [file, reason] of ALLOWLIST) {
       expect(reason.length, `allowlist reason for ${file}`).toBeGreaterThan(40);
     }
-    expect(SCANNED_DIRS).toEqual(["apps/api/src", "packages/offramp/src"]);
+    expect(SCANNED_DIRS).toEqual(["apps/api/src", "packages/offramp/src", "packages/stellar/src"]);
     expect(ROOT).toBeTruthy();
   });
 });
