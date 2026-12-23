@@ -84,6 +84,30 @@ run code on your machine. So:
 - Never add a package to satisfy an import that an assistant wrote. Check the
   import against `package.json` first.
 
+### Rust dependencies
+
+The contract (`contracts/quay-protect`) holds buyer funds, so its dependency
+tree is checked against the RustSec advisory database on every change to
+`contracts/` and weekly (`.github/workflows/rust-advisories.yml`). A weekly
+failure opens an issue labelled `rust-advisory`. Run the same checks before
+adding or upgrading a crate:
+
+```bash
+cargo install --locked cargo-deny@0.22.3 cargo-audit@0.23.0
+cd contracts
+cargo deny check
+cargo audit --deny warnings $(sed -n 's/.*id = "\(RUSTSEC-[0-9-]*\)".*/--ignore \1/p' deny.toml)
+```
+
+`contracts/deny.toml` allows crates.io only (no git or other registries), a
+short list of licences, and no wildcard versions. If an advisory cannot be
+fixed by upgrading, add it to `[advisories] ignore` there, never anywhere else,
+with its `id` and a `reason`: how the crate gets into the tree, why it does not
+reach the contract's wasm (`cargo tree --target wasm32v1-none -e normal -i
+<crate>` is empty for a test-only one), and what would lift the entry. A new
+licence goes into `[licenses] allow` only after reading it, with a comment
+naming the crate that needs it.
+
 ## Prerequisites
 
 - Node 22 (what CI and the API's Docker image run)
