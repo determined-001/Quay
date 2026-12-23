@@ -105,4 +105,49 @@ Challenge and JWT failures follow the [anchor-auth route](../apps/api/src/routes
 
 ## Review triggers and open work
 
-Revisit this model whenever an adapter, JWT validator, anchor URL parser, session lifecycle, wallet signing path or API-key scope changes. The dormant server-signing paths (#207) were deleted and `scripts/check-no-server-signing.mjs` now fails CI if one returns, so they are no longer tracked here; the JWT claim checks (#208), expired-session handling in the poller (#227), logout revocation (#230), the expired-row sweep (#231), the per-seller challenge limit (#232) and the public-network seller-key refusal (#278) have likewise shipped. The PII access audit ([#280](https://github.com/determined-001/Quay/issues/280)) and the mainnet TOML preflight ([#286](https://github.com/determined-001/Quay/issues/286)) have shipped too; no follow-up issue is open against this model. The wallet signature and anchor's operational controls remain trust assumptions even after these items land. [Wallet signing: `signChallenge`, `signTransaction`](../apps/web/lib/wallet.ts) · [Anchor response: `TestAnchorOffRamp.initiate`, `status`](../packages/offramp/src/testanchor.ts)
+Revisit this model whenever an adapter, JWT validator, anchor URL parser, session lifecycle, wallet signing path, API-key scope, or the `quay-protect` contract / Soroban RPC boundary changes. The dormant server-signing paths (#207) were deleted and `scripts/check-no-server-signing.mjs` now fails CI if one returns, so they are no longer tracked here; the JWT claim checks (#208), expired-session handling in the poller (#227), logout revocation (#230), the expired-row sweep (#231), the per-seller challenge limit (#232) and the public-network seller-key refusal (#278) have likewise shipped. The PII access audit ([#280](https://github.com/determined-001/Quay/issues/280)) and the mainnet TOML preflight ([#286](https://github.com/determined-001/Quay/issues/286)) have shipped too; no follow-up issue is open against the anchor model. The wallet signature and anchor's operational controls remain trust assumptions even after these items land. [Wallet signing: `signChallenge`, `signTransaction`](../apps/web/lib/wallet.ts) · [Anchor response: `TestAnchorOffRamp.initiate`, `status`](../packages/offramp/src/testanchor.ts)
+
+---
+
+## Protected payments (`quay-protect`)
+
+> **Draft note:** Many symbols referenced below are tracked in open issues (linked by number) until `contracts/quay-protect/` and the watcher PRs merge on `dev`.
+
+### Assets and authority
+
+| Asset | Source of truth | Who can move or mutate it |
+| --- | --- | --- |
+| USDC held by `quay-protect` | Contract SAC balance on Stellar | Only the immutable contract rules (`pay`, `refund`, `reclaim`, `confirm`, `release`). No admin, upgrade, pause, or sweep key exists. |
+| Order record | `quay-protect` contract storage | Written only by the contract entry points (`pay`, `accept`, `refund`, `reclaim`, `confirm`, `release`). |
+| `protected_orders` table | Quay API DB (`#677` / `4.71`) | Cache mirrored from contract events by the watcher (`#679` / `4.73`); never the source of truth. |
+
+### Trust boundaries
+
+- **Buyer wallet → `quay-protect` contract:** buyer signs `pay` and `confirm`; may also call permissionless `reclaim`.
+- **Seller wallet → `quay-protect` contract:** seller signs `accept` and `refund`; may also call permissionless `release`.
+- **Quay API → Soroban RPC:** API prepares/simulates unsigned calls and reads contract events. Quay never signs protected calls.
+- **Soroban RPC provider (`#745` / ADR `0002`):** treated as an untrusted external party that could lag, drop history (~7-day retention), or return incorrect responses.
+
+### Threats, controls and remaining exposure
+
+| Threat | Control & Evidence | Remaining exposure |
+| --- | --- | --- |
+| Contract bug strands or misroutes funds | Failure-path unit tests (`#637`), property tests (`#638`), no-key review checklist (`#640`), CI surface guard (`#744` / `scripts/check-contract-surface.mjs`), 50 USDC mainnet cap (`#646`). | **No upgrade path:** a bug in a deployed contract cannot be patched in place; any fix requires a new contract ID. |
+| Seller never accepts | Permissionless `reclaim(order_id)` after `accept_deadline` (`#630` / `9.8`) returns remaining USDC to the stored buyer. | Requires someone to submit the transaction and pay the network fee (no keeper key in v1). |
+| Seller accepts and never delivers | Buyer sees honest disclosure before paying (`#703` / `5.58`). | **No arbiter in v1:** once the seller accepts, funds release to the seller after `release_at` (or on `confirm`) unless the seller refunds voluntarily. |
+| Tampered prepared transaction | Browser verifies decoded XDR via `checkPreparedContractCall` (`#702` / `5.57`); API submit relay checks signed envelope matches prepared call (`#683` / `4.77`). | Wallet UI display accuracy remains a wallet trust assumption. |
+| RPC returns false or missing events | Reconciliation against on-chain `get_order` (`#689` / `4.83`); backfill on retention gaps (`#665` / `2.21`). | Prolonged RPC outage (>7 days) requires archive backfill before seller records report `complete: true`. |
+| Storage archival of an order entry | Instance/persistent TTL extensions (`#635` / `9.13`). | Archived entries require restoration before the next invocation. |
+| Wrong token or integer overflow | Single immutable `config.token`, no token argument, checked arithmetic and `arithmetic_side_effects` lint (`#648` / `9.26`). | Relies on correct deploy-time token configuration (verified by preflight `#645`/`#646`). |
+| Classic USDC issuer controls | Documented honestly (`#640`, `#734`). | Freeze, authorization, and clawback flags on the underlying asset apply to the contract's balance just as to any Stellar account. |
+| Second buyer pays the same link | Every prepare creates a fresh order ID (`#651` / `1.17`); duplicate orders are stored and flagged `duplicate: true` (`#679`, `#710`). | Seller must refund the duplicate manually, or the buyer reclaims after the accept deadline. |
+
+### When money can wait or be lost
+
+1. **Buyer's USDC trustline removed or frozen:** `refund` and `reclaim` revert and funds stay held until the buyer's account can receive USDC again.
+2. **Seller's USDC trustline removed or frozen after accept:** `confirm` and `release` revert and the buyer cannot `reclaim` once accepted; funds wait until the seller's account can receive USDC again.
+3. **Plain USDC transfer sent directly to the contract address:** creates no order and **nobody can ever move it**, because the contract has no sweep function by design.
+
+### Custody and regulatory posture
+
+`docs/PROPOSAL.md` originally stated that the architecture "deploys no contracts at all" (`docs/PROPOSAL.md:126`) and keeps money-holding modes out until a compliance review exists (`docs/PROPOSAL.md:167`). Because `quay-protect` has no admin, upgrade, pause, or sweep path, Quay cannot direct or seize held funds — the contract is technically non-custodial. The **open legal question** is whether routing buyer funds into a contract deployed and surfaced by Quay triggers custody or money-transmission rules in the owner's jurisdiction. **The owner's legal review is the mandatory gate before turning on the mainnet flag** (see decision record `#734` / `docs/decisions/0003-escrow-contract-after-attestation.md`).
