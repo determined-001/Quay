@@ -43,6 +43,9 @@ default.
 | `METRICS_TOKEN` | optional | Auto-generated per boot and printed once, so `/metrics` scraping breaks on each restart |
 | `REDIS_URL` | more than one instance | See the scaling note below |
 | `SINGLE_INSTANCE` | public network with no `REDIS_URL` | `true` asserts this deploy runs one instance. Boot fails without either. |
+| `PROTECT_CONTRACT_ID` | `PROTECTED_PAYMENTS_ENABLED=true` | The API cannot build or simulate `quay-protect` calls or watch order events |
+| `SOROBAN_RPC_URL` | `PROTECTED_PAYMENTS_ENABLED=true` | No Soroban RPC endpoint to simulate calls or fetch contract events |
+| `PROTECT_START_LEDGER` | `PROTECTED_PAYMENTS_ENABLED=true` | The event watcher has no starting ledger cursor on first boot |
 
 Generate each 32-byte hex key with:
 
@@ -57,6 +60,23 @@ caused the 2026-07-31 outage — see `docs/FIXLOG.md` `BUG-4.11`. The same
 mistake is possible in `apps/api/src/services/container.ts`, where
 `resolveServerSigningKeypair()` (`SERVER_SIGNING_SECRET`) and
 `resolveJwtSecret()` (`JWT_SECRET`) are also enforced at boot on public network.
+
+### Protected-payment event retention gaps
+
+The Soroban RPC node retains only a bounded event history. If the protected
+payment watcher cursor falls behind `oldestLedger`, the watcher records a
+`protect_events_gap` and invokes the gap hook; it does not restart from the
+latest ledger. Without an archive endpoint, events in the gap are unavailable
+from that RPC node. The caller must reconcile affected non-terminal orders
+against the contract's authoritative `get_order` state, and seller event
+counts must remain marked incomplete.
+
+To backfill before resuming retained-event polling, configure
+`SOROBAN_RPC_ARCHIVE_URL` as the watcher's `archiveUrl` option with an archive
+RPC provider that explicitly supports the beta `queryEvents` method (for
+example, a node built from Stellar's `archive-node-beta` tag). This method is
+not available on standard RPC nodes. Leave the option unset when no such
+endpoint is configured; gaps are recorded and surfaced rather than hidden.
 
 ### Scaling past one instance
 
@@ -280,6 +300,20 @@ spin up from idle (~30-40s), the API check allows a 15s initial timeout, followe
 single retry with a 60s timeout before declaring an outage. The check is only recorded as
 up if the retry returns HTTP 200.
 
+**Protected payments (`${prefix}protect`)**: each configured environment also
+gets a `protect` / `mainnet-protect` target, kind
+`Protected payments (RPC + watcher)` (issue 8.39). It reads `GET /health`
+(with the same cold-start retry as the API check). When protected payments
+are off, `/health` has no `soroban` report (issue 4.86) and the target logs
+`NOT CONFIGURED` and records nothing — an environment without the feature is
+not an outage. When the feature is on, the target fails if `soroban.ok` is
+not true, then reads `GET /ready` and fails if `protectWatcherLagSeconds` is
+above `UPTIME_PROTECT_MAX_LAG_SECONDS` (repository **Variable**, default
+`900`). Lag above that limit is ignored when `protectWatcherStartedAt` is
+less than 5 minutes ago: a free instance that just woke is catching up, not
+broken, and the workflow log says so. The target appears in `docs/STATUS.md`
+like the others. It does **not** get a README badge.
+
 **Mainnet is checked only once you configure it — there is no default of any
 kind.** Set these as repository **Variables** (Settings → Secrets and
 variables → Actions → Variables — they're plain hostnames, not secrets):
@@ -318,8 +352,8 @@ rejected with `401` is a real failure: the key was revoked, lost its
 
 When both environments are configured they are watched at once, on the same
 schedule, with separate history series — a green testnet can never stand in for an unmonitored mainnet.
-Testnet keeps the unprefixed target ids (`api` / `web` / `synthetic`); mainnet's
-are prefixed (`mainnet-api` / `mainnet-web` / `mainnet-synthetic` /
+Testnet keeps the unprefixed target ids (`api` / `protect` / `web` / `synthetic`); mainnet's
+are prefixed (`mainnet-api` / `mainnet-protect` / `mainnet-web` / `mainnet-synthetic` /
 `mainnet-synthetic-write`).
 
 Once `UPTIME_MAINNET_API_URL` is set, the next run adds a `## Mainnet`
@@ -1207,3 +1241,18 @@ Per NDPA Section 38, notify:
 - [ ] Update `docs/PRIVACY.md` if data map changed
 - [ ] Conduct post-incident review within 14 days
 - [ ] Report to board/management per internal policy
+
+## Protected order reconciliation
+
+Not scheduled yet: the comparison exists (`services/protected-reconciliation.ts`), the script and
+daily job do not. The meaning of each status:
+
+| Status | Meaning | What to do |
+|---|---|---|
+| `matched` | Database and contract agree | Nothing |
+| `state_drift` | Different state | Re-read events from a ledger before the last applied one |
+| `amount_drift` | Amounts or deadlines differ | Re-read events; if still different, correct the row from `get_order` |
+| `party_drift` | Buyer or seller differs | Treat as serious: stop and check the contract ID and network first |
+| `missing_on_chain` | The contract has no such order | Check the contract ID; do not delete the row until explained |
+| `archived` | The entry's TTL expired | Not drift. Restore the entry before reading it |
+| `unverified` | The RPC call failed | Run again |

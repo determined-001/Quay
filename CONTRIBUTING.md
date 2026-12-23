@@ -268,10 +268,12 @@ from [`vitest.shared.ts`](vitest.shared.ts) (a 10 s test timeout, because
 `coverage()` in [`vitest.coverage.ts`](vitest.coverage.ts); a new package should
 do the same. If you change domain logic in `packages/core`, add or update
 the corresponding unit tests (`packages/core/test/`). New behaviour in the API,
-worker, or adapters should come with tests where practical. If you change
-`LINK_STATUSES`/`TRANSITIONS` in `packages/core/src/domain/status.ts`, run
-`pnpm docs:status-diagram` and update the pasted copy in
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) to match.
+worker, or adapters should come with tests where practical. If you change `LINK_STATUSES`/`TRANSITIONS` in `packages/core/src/domain/status.ts`
+or `PROTECTED_ORDER_STATES`/`PROTECTED_ORDER_TRANSITIONS` in
+`packages/core/src/domain/protected-order.ts`, run `pnpm docs:status-diagram` and
+update the pasted copies in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
+(`docs/generated/status-diagram.mmd` and `docs/generated/protected-order-diagram.mmd`)
+to match.
 
 ### Documentation & Link Checking
 

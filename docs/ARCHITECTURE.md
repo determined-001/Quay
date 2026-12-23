@@ -16,18 +16,26 @@ graph LR
     core["@checkout/core<br/>(domain — no chain SDK)"]
     stellar["@checkout/stellar<br/>(RailPort + WatcherPort)"]
     offramp["@checkout/offramp<br/>(OffRampPort)"]
+    soroban["@checkout/soroban<br/>(quay-protect client bindings)"]
   end
   subgraph apps
     api["@checkout/api<br/>(Hono + Drizzle + worker)"]
     web["@checkout/web<br/>(Next.js dashboard + checkout)"]
   end
+  contract["quay-protect contract<br/>(Soroban escrow, no admin)"]
+  rpc["Soroban RPC"]
+  wallet["Browser wallet"]
 
   stellar --> core
   offramp --> core
+  soroban --> core
   api --> core
   api --> stellar
   api --> offramp
+  api --> soroban
+  api --> rpc
   web --> core
+  wallet --> contract
 
   style core fill:#2d6a4f,color:#fff
 ```
@@ -60,21 +68,27 @@ graph LR
   `WatcherLoop`, then Hono routes call `LinkService`. This is the *only* place all three
   ports get instantiated together — which is exactly why reading it feels like reading the
   whole system, and exactly why this doc exists so you don't have to.
+- **`packages/soroban`** (`@checkout/soroban`) — generated TypeScript bindings for `quay-protect`, an event reader and an order reader. Transaction builders are planned (`#642`).
+- **`quay-protect` contract** (`contracts/quay-protect/`, deployed on testnet, not audited) — immutable, admin-free Soroban contract holding protected USDC payments until seller accept, refund, reclaim, confirm, or release.
 - **`apps/web`** — depends only on `@checkout/core` (for shared types) and the API's HTTP
   surface (`lib/api.ts`). It never touches `packages/stellar` or `packages/offramp` — the
   dashboard and checkout page are thin clients over `docs/API.md`.
 
 ### The rule: the domain never imports a chain SDK
 
-`packages/core` has zero dependencies on `@stellar/stellar-sdk`, `node:*` I/O modules, or
-either adapter package. Chain-specific behavior (building a Stellar transaction, polling
+`packages/core` has zero dependencies on `@stellar/stellar-sdk`, `node:*` I/O modules, either
+adapter package, or `@checkout/soroban` (the generated contract bindings, which import the
+Stellar SDK). Chain-specific behavior (building a Stellar transaction, polling
 Horizon, talking to an anchor's SEP endpoints) lives behind `RailPort` / `WatcherPort` /
 `OffRampPort` in the adapter packages. The domain only ever sees the port's plain-data
 shapes (`PaymentRequest`, `NormalizedPayment`, `OffRampQuote`, `OffRampJob`).
 
 **Enforcement:** this isn't just a convention — `scripts/check-domain-boundary.mjs` walks
-`packages/core/src` and fails if any file imports `@stellar/*`, any `node:*` module, or
-either adapter package. It runs in CI (`pnpm docs:check-domain-boundary`, see `ci.yml`), so
+`packages/core/src` and fails if any file imports `@stellar/*`, any `node:*` module, either
+adapter package (`@checkout/stellar`, `@checkout/offramp`) or `@checkout/soroban`. It
+counts every form: `import … from`, a re-export (`export … from`), a bare `import "x"` and a
+dynamic `import("x")`. `packages/core/test/exports.test.ts` pins the names the API and web
+import, so a change to `index.ts` cannot drop one. It runs in CI (`pnpm docs:check-domain-boundary`, see `ci.yml`), so
 a PR that violates the boundary fails the build, not just code review.
 
 The non-custodial rule — the server never signs for a seller — has its own guard.
@@ -307,6 +321,51 @@ prefers SEP-6), while `status()` follows the job (a SEP-24 job id carries a `#se
 
 ---
 
+### 5. Protected payment
+
+The contract, the event watcher and the read side exist. The prepare and submit steps below are planned: the API has no route for them yet.
+
+Quay never signs a protected payment call: the API builds and simulates an unsigned Soroban transaction, and the buyer's or seller's wallet signs it directly.
+
+```mermaid
+sequenceDiagram
+  participant Buyer as Buyer Wallet
+  participant Web as @checkout/web
+  participant API as @checkout/api
+  participant RPC as Soroban RPC
+  participant Contract as quay-protect
+  participant Seller as Seller Wallet
+
+  Buyer->>Web: Click "Pay protected"
+  Web->>API: Prepare pay call
+  API->>RPC: Simulate unsigned pay()
+  RPC-->>API: Simulation + resource fee
+  API-->>Web: Unsigned XDR
+  Web->>Buyer: Request signature
+  Buyer-->>Web: Signed XDR (only signer)
+  Web->>API: Submit signed XDR
+  API->>RPC: Broadcast tx
+  RPC->>Contract: Execute pay() — state: Held
+  RPC-->>API: paid event (watcher cursor)
+
+  Seller->>Web: Accept order
+  Web->>API: Prepare accept()
+  API-->>Web: Unsigned XDR
+  Seller-->>Web: Signed XDR (only signer)
+  Web->>API: Submit signed XDR
+  API->>RPC: Broadcast tx -> state: Accepted
+
+  alt Buyer confirms early or release window elapses
+    Buyer->>Contract: confirm() (buyer signs) OR release() (permissionless)
+    Contract-->>Seller: Transfer remaining USDC -> state: Released
+  else Accept deadline passes with no accept
+    Buyer->>Contract: reclaim() (permissionless, no signer key required)
+    Contract-->>Buyer: Transfer remaining USDC -> state: Reclaimed
+  end
+```
+
+---
+
 ## State diagram — `LINK_STATUSES` / `TRANSITIONS`
 
 Generated from `TRANSITIONS` in `packages/core/src/domain/status.ts` by
@@ -344,6 +403,30 @@ The cash-out sub-state is **not** part of this diagram. While a link is `offramp
 or `incomplete`), `pending` (the anchor has it and is paying out), then `settled` or `failed`.
 `pollCashOuts()` refreshes it on every poll, not only on a terminal state, and the dashboard pill,
 the link timeline and the CSV export (`offramp_status`) all read it. No extra link transition is needed.
+
+### Protected order states
+
+Generated from `PROTECTED_ORDER_TRANSITIONS` in `packages/core/src/domain/protected-order.ts`
+into `docs/generated/protected-order-diagram.mmd` by `scripts/gen-status-diagram.mjs`:
+
+```mermaid
+stateDiagram-v2
+  [*] --> held
+  held --> held
+  held --> accepted
+  held --> refunded
+  held --> reclaimed
+  accepted --> accepted
+  accepted --> refunded
+  accepted --> released
+  refunded --> [*]
+  reclaimed --> [*]
+  released --> [*]
+```
+
+- `held --> held` is a partial refund while the order is still awaiting seller acceptance.
+- `accepted --> accepted` is a partial refund after the seller has accepted the order.
+- There is no dispute state: v1 has no arbiter.
 
 ---
 
@@ -386,6 +469,8 @@ send instead of a payment link): usually doesn't need a new port at all — chec
 ---
 
 ## Decisions
+
+**Why an escrow contract (`quay-protect`) after removing the attestation contract.** The attestation contract removed in `#191` (`fde65667`) restated facts the classic ledger already held; `quay-protect` enforces rules the classic ledger cannot (admin-free escrow with accept deadline, partial refunds, and permissionless reclaim). It ships off by default, capped at 50 USDC on mainnet, and **not yet audited**, and waits on the owner's legal review before mainnet enablement. See [docs/decisions/0003-escrow-contract-after-attestation.md](./decisions/0003-escrow-contract-after-attestation.md).
 
 **Why polling is the default watcher.** `HorizonWatcher` polls
 (`WATCH_POLL_MS`, default 6s) instead of subscribing to Horizon's SSE stream. Polling is
