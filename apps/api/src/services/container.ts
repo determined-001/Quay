@@ -8,6 +8,8 @@ import { sendPendingOrderWebhooks } from "./protected-webhooks";
 import { generateProtectedReport } from "./protected-reconciliation";
 import { createContractOrderReader } from "@checkout/soroban";
 import { createSellerRecordStore } from "./seller-record-store";
+import { createResendMailer } from "./email";
+import { SellerAlerts } from "./seller-alerts";
 import type { SellerRecordStore } from "../routes/sellers";
 import { ProtectWatcher } from "../worker/protect-watcher";
 import { readProtectEvents } from "@checkout/soroban";
@@ -164,6 +166,8 @@ export interface Container {
   protectWatcher?: ProtectWatcher | null;
   /** The public seller record (4.81); absent unless protected payments are configured. */
   sellerRecords?: (SellerRecordStore & { invalidate(seller: string): void }) | null;
+  /** Email alerts. Null or absent when the operator has not set up an email service. */
+  alerts?: SellerAlerts | null;
   /** Invoices (issue 4.67). Optional so a hand-built container in a test can leave it out. */
   invoices?: InvoiceService;
   config: { network: string; horizonUrl: string; sellerWallet: string | null; kycStatusCacheMs?: number };
@@ -435,7 +439,22 @@ export async function createContainer(): Promise<Container> {
     return { rpc, config, contractId, client: new ProtectClient({ contractId, usdc, rpc, networkPassphrase: stellar.networkPassphrase }) };
   })();
 
+  const alerts =
+    env.resendApiKey && env.alertEmailFrom
+      ? new SellerAlerts({
+          db,
+          send: createResendMailer({ apiKey: env.resendApiKey, from: env.alertEmailFrom }),
+          webUrl: env.corsOrigins[0] ?? "http://localhost:3000",
+          testnet: env.network !== "public",
+          logger,
+        })
+      : null;
+  if (!alerts && (env.resendApiKey || env.alertEmailFrom)) {
+    logger.warn({ event: "alerts.unconfigured" }, "email alerts need both RESEND_API_KEY and ALERT_EMAIL_FROM - they are off");
+  }
+
   const service = new LinkService({
+    ...(alerts ? { onPaid: (link) => alerts.linkPaid(link) } : {}),
     links: linksRepo,
     sellers: sellersRepo,
     webhooks: webhooksRepo,
@@ -526,13 +545,17 @@ export async function createContainer(): Promise<Container> {
                 orders: protectedOrdersRepo,
                 links: linksRepo,
                 send: (link, payload) => service.sendOrderWebhook(link, payload),
+                alert: alerts ? (...change) => alerts.orderChanged(...change) : undefined,
                 logger,
               }),
             () =>
               sweepAcceptDeadlines({
                 orders: protectedOrdersRepo,
                 links: linksRepo,
-                send: (link, payload) => service.sendOrderWebhook(link, payload),
+                send: async (link, payload) => {
+                  await service.sendOrderWebhook(link, payload);
+                  void alerts?.deadlineNear(link, payload);
+                },
                 leadSecs: env.protectAcceptWarningSecs,
                 logger,
               }),
@@ -689,6 +712,7 @@ export async function createContainer(): Promise<Container> {
       return { byState, heldPastDeadline, lagSeconds: protectWatcher?.getLagSeconds() ?? 0, ledgerGap };
     },
     sellerRecords,
+    alerts,
     invoices: invoiceService,
     config: { network: stellar.network, horizonUrl: stellar.horizonUrl, sellerWallet, kycStatusCacheMs: env.kycStatusCacheMs },
     horizonStatus: () => pollingWatcher.getStatus(),

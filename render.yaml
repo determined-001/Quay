@@ -95,5 +95,10 @@ services:
       # PROTECT_START_LEDGER is unset, so the watcher starts at the RPC's oldest ledger.
       - key: PROTECT_CONTRACT_ID
         value: CCJ7XUJWIJT6EV4OI67PFJKDIENBJB4WN3QVEHIHKRZQTWWOFACORFYF
+      # Email alerts for sellers. Off until both are set in the dashboard.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: ALERT_EMAIL_FROM
+        sync: false
       # Tuning vars: defaults apply (PROTECT_POLL_MS, PROTECT_PREPARE_MAX_PER_LINK,
       # PROTECT_ACCEPT_WARNING_SECS).
