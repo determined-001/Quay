@@ -995,6 +995,8 @@ export interface ProtectedOrderRepository {
   releaseAcceptWarning(orderId: string): Promise<void>;
   /** Events of matched orders not yet sent as webhooks, oldest first (4.80). */
   listPendingNotifications(limit: number): Promise<ProtectEvent[]>;
+  /** Events of all protected orders for a link, oldest first (#711). */
+  listEventsByLink?(linkId: string): Promise<ProtectEvent[]>;
   /** True for exactly one caller per event. */
   claimNotification(eventId: string): Promise<boolean>;
   /** Puts a claimed event back, after its webhook could not be queued. */

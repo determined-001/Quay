@@ -758,6 +758,16 @@ export class DrizzleProtectedOrderRepository implements ProtectedOrderRepository
     return rows.map((r) => rowToProtectEvent(r.event));
   }
 
+  async listEventsByLink(linkId: string): Promise<ProtectEvent[]> {
+    const rows = await this.db
+      .select({ event: protectedOrderEvents })
+      .from(protectedOrderEvents)
+      .innerJoin(protectedOrders, eq(protectedOrders.orderId, protectedOrderEvents.orderId))
+      .where(eq(protectedOrders.linkId, linkId))
+      .orderBy(asc(protectedOrderEvents.createdAt), asc(protectedOrderEvents.eventId));
+    return rows.map((r) => rowToProtectEvent(r.event));
+  }
+
   async claimNotification(eventId: string): Promise<boolean> {
     const result = await this.db
       .update(protectedOrderEvents)

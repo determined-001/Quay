@@ -108,6 +108,16 @@ export interface LinkDetail {
   refundSummary?: LinkRefundSummary | null;
   /** Individual payments recorded against the link, when the API exposes them. */
   payments?: RefundPayment[];
+  /** Contract lifecycle events for protected links, oldest first (issue 5.66 / #711). */
+  protectedEvents?: Array<{
+    id: string;
+    kind: "held" | "accepted" | "refunded" | "reclaimed" | "confirmed" | "released";
+    orderId: string;
+    amount?: string;
+    ledgerCloseTime: number;
+    txHash: string;
+    actor?: string;
+  }>;
 }
 
 /** One refund on the buyer's receipt: confirmed on the ledger, and never where it was sent. */

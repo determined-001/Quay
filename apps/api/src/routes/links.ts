@@ -501,6 +501,18 @@ export function linkRoutes(c: Container, strictRateLimit: MiddlewareHandler): Ho
       };
     })();
     const [link] = await withProtectionWarnings(await withProtection([result.link], "seller"));
+    const protectedEvents =
+      env.protectedPaymentsEnabled && c.protectedOrders?.listEventsByLink && result.link.protection
+        ? (await c.protectedOrders.listEventsByLink(result.link.id)).map((e) => ({
+            id: e.id,
+            kind: e.kind === "paid" ? "held" : e.kind,
+            orderId: e.orderId,
+            amount: "amount" in e ? e.amount : undefined,
+            ledgerCloseTime: e.closedAt,
+            txHash: e.txHash,
+            actor: "actor" in e ? e.actor : undefined,
+          }))
+        : undefined;
     return ctx.json({
       link,
       request: result.request,
@@ -508,6 +520,7 @@ export function linkRoutes(c: Container, strictRateLimit: MiddlewareHandler): Ho
       offrampExternalStatus,
       offrampPoll,
       ...refundData,
+      ...(protectedEvents ? { protectedEvents } : {}),
     });
   });
 

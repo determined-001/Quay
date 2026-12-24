@@ -307,6 +307,7 @@ type DetailState =
       refunds?: Refund[];
       refundSummary?: LinkRefundSummary | null;
       payments?: RefundPayment[];
+      protectedEvents?: ProtectedTimelineEvent[];
     };
 
 export function LinkDetailClient({ id }: { id: string }) {
@@ -325,6 +326,7 @@ export function LinkDetailClient({ id }: { id: string }) {
         refunds: detail.refunds,
         refundSummary: detail.refundSummary,
         payments: detail.payments,
+        protectedEvents: detail.protectedEvents,
       });
     } catch (err) {
       if (err instanceof CheckoutError && err.status === 401) {
@@ -390,7 +392,7 @@ export function LinkDetailClient({ id }: { id: string }) {
 
   const { link, deliveries, offrampPoll, refunds, refundSummary, payments } = state;
 
-  const events = buildTimeline(link, deliveries, offrampPoll, refunds);
+  const events = buildTimeline(link, deliveries, offrampPoll, refunds, state.protectedEvents);
   const canRefund = REFUNDS_ENABLED && hasRefundableAmount(link, refundSummary);
 
   return (
