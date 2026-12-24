@@ -1,274 +1,202 @@
 #!/usr/bin/env tsx
 /**
- * One-command testnet demo for protected payments (issue 7.46 / #733).
+ * Protected payments on testnet, end to end, against a running API (issue 7.46 / #733).
  *
- * Lives under `apps/api/scripts/` so it can resolve `@stellar/stellar-sdk` and
- * stays outside the server trees scanned by `scripts/check-no-server-signing.mjs`.
+ *   pnpm demo:protected          set up a seller, a buyer with USDC and one open link
+ *   pnpm demo:protected --run    also drive every outcome and check what the contract did:
+ *                                  ignored   pay, wait out the accept window, reclaim
+ *                                  accepted  pay, accept, confirm
+ *                                  refunded  pay, accept, refund part, release the rest
  *
- *   pnpm demo:protected [--fresh] [--pay]
- *
- * Drafted ahead of 9.23 (`deployments/testnet.json` deploy script), 4.74
- * (`POST /links` protected flag), 4.76–4.78 (prepare pay/accept, submit relay),
- * and 4.86 (`/health` protected payments payload).
+ * The API needs PROTECTED_PAYMENTS_ENABLED=true and PROTECT_CONTRACT_ID (deployments/testnet.json).
+ * Every key is generated here, used once and holds test money only. This file is a client: it lives
+ * outside the server trees that `scripts/check-no-server-signing.mjs` scans.
  */
+import { Asset, Horizon, Keypair, Networks, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import { loginAsSeller } from "./lib/sep10-login";
 
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import {
-  Asset,
-  Keypair,
-  Networks,
-  Operation,
-  TransactionBuilder,
-  Horizon,
-} from "@stellar/stellar-sdk";
-import { loginAsSeller } from "./lib/sep10-login.js";
-
-const TESTNET_USDC_ISSUER =
-  process.env.USDC_ISSUER_TESTNET ??
-  "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 const API_URL = (process.env.QUAY_API_URL ?? "http://localhost:8787").replace(/\/$/, "");
 const WEB_URL = (process.env.QUAY_WEB_URL ?? "http://localhost:3000").replace(/\/$/, "");
-const HORIZON_URL = process.env.HORIZON_URL ?? "https://horizon-testnet.stellar.org";
-const DEPLOYMENT_FILE = resolve(process.cwd(), "deployments/testnet.json");
+const USDC = new Asset(
+  "USDC",
+  process.env.USDC_ISSUER_TESTNET ?? "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
+);
+const horizon = new Horizon.Server(process.env.HORIZON_URL ?? "https://horizon-testnet.stellar.org");
+/** The shortest windows the testnet contract allows. */
+const WINDOWS = { acceptSecs: 60, releaseSecs: 60 };
 
-const args = new Set(process.argv.slice(2));
-const FRESH = args.has("--fresh");
-const PAY = args.has("--pay");
-
-// 1. Refuse to run unless STELLAR_NETWORK is testnet or unset.
-const network = (process.env.STELLAR_NETWORK ?? "testnet").toLowerCase();
-if (network !== "testnet") {
-  console.error(
-    `[demo:protected] Refusing to run with STELLAR_NETWORK="${network}". This script is testnet-only.`,
-  );
-  process.exit(1);
+type State = "held" | "accepted" | "refunded" | "reclaimed" | "released";
+interface Order {
+  orderId: string;
+  state: State;
+  remaining: string;
+  acceptDeadline: number;
+  releaseAt: number | null;
+}
+interface Prepared {
+  preparedId: string;
+  xdr: string;
+  networkPassphrase: string;
 }
 
-// 2. Check Stellar CLI availability.
-function checkStellarCli(): void {
-  try {
-    const out = execFileSync("stellar", ["--version"], { encoding: "utf8" }).trim();
-    console.log(`[demo:protected] ${out.split("\n")[0]}`);
-  } catch {
-    console.error(
-      "[demo:protected] Stellar CLI not found. Install it from: https://developers.stellar.org/docs/tools/cli/install-cli",
-    );
-    process.exit(1);
-  }
+const log = (message: string) => console.log(`[demo:protected] ${message}`);
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function call<T>(path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "content-type": "application/json", ...headers },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  if (!res.ok) throw new Error(`${path} answered ${res.status}: ${await res.text()}`);
+  return (await res.json()) as T;
 }
 
-async function fundWithFriendbot(pubKey: string): Promise<void> {
-  const res = await fetch(`https://friendbot.stellar.org/?addr=${encodeURIComponent(pubKey)}`);
-  if (!res.ok) {
-    throw new Error(`Friendbot failed for ${pubKey}: HTTP ${res.status}`);
-  }
-}
-
-async function addUsdcTrustline(kp: Keypair, server: Horizon.Server): Promise<void> {
-  const account = await server.loadAccount(kp.publicKey());
-  const usdc = new Asset("USDC", TESTNET_USDC_ISSUER);
-  const tx = new TransactionBuilder(account, {
-    fee: "1000",
+async function submitClassic(kp: Keypair, ...ops: ReturnType<typeof Operation.changeTrust>[]): Promise<void> {
+  const builder = new TransactionBuilder(await horizon.loadAccount(kp.publicKey()), {
+    fee: "10000",
     networkPassphrase: Networks.TESTNET,
-  })
-    .addOperation(Operation.changeTrust({ asset: usdc }))
-    .setTimeout(60)
-    .build();
+  });
+  for (const op of ops) builder.addOperation(op);
+  const tx = builder.setTimeout(60).build();
   tx.sign(kp);
-  await server.submitTransaction(tx);
+  await horizon.submitTransaction(tx);
 }
 
-async function waitForUsdcBalance(server: Horizon.Server, pubKey: string): Promise<void> {
-  const deadline = Date.now() + 5 * 60_000;
-  console.log(`[demo:protected] Fund buyer ${pubKey} at https://faucet.circle.com (Stellar testnet USDC).`);
-  console.log("[demo:protected] Polling for USDC balance for up to 5 minutes...");
-  while (Date.now() < deadline) {
-    const acct = await server.loadAccount(pubKey);
-    const line = acct.balances.find(
-      (b) => b.asset_type !== "native" && b.asset_code === "USDC" && b.asset_issuer === TESTNET_USDC_ISSUER,
-    );
-    if (line && Number(line.balance) > 0) {
-      console.log(`[demo:protected] Buyer USDC balance detected: ${line.balance}`);
-      return;
-    }
-    await new Promise((r) => setTimeout(r, 5_000));
+async function newAccount(): Promise<Keypair> {
+  const kp = Keypair.random();
+  const res = await fetch(`https://friendbot.stellar.org/?addr=${kp.publicKey()}`);
+  if (!res.ok) throw new Error(`Friendbot answered ${res.status}`);
+  await submitClassic(kp, Operation.changeTrust({ asset: USDC }));
+  return kp;
+}
+
+/** Buys test USDC with Friendbot's XLM on the testnet exchange: there is no faucet a script can call. */
+async function buyUsdc(kp: Keypair, amount: string): Promise<void> {
+  await submitClassic(
+    kp,
+    Operation.pathPaymentStrictReceive({
+      sendAsset: Asset.native(),
+      sendMax: "2000",
+      destination: kp.publicKey(),
+      destAsset: USDC,
+      destAmount: amount,
+    }),
+  );
+}
+
+async function usdcBalance(address: string): Promise<number> {
+  const account = await horizon.loadAccount(address);
+  const line = account.balances.find(
+    (b) => "asset_issuer" in b && b.asset_code === "USDC" && b.asset_issuer === USDC.getIssuer(),
+  );
+  return Number(line?.balance ?? 0);
+}
+
+async function ordersOf(linkId: string): Promise<Order[]> {
+  const { link } = await call<{ link: { protection: { orders: Order[] } | null } }>(`/links/${linkId}`);
+  return link.protection?.orders ?? [];
+}
+
+async function waitFor(linkId: string, what: string, done: (order: Order) => boolean): Promise<Order> {
+  for (const until = Date.now() + 120_000; Date.now() < until; await sleep(3000)) {
+    const order = (await ordersOf(linkId))[0];
+    if (order && done(order)) return order;
   }
-  throw new Error("Timed out waiting for testnet USDC balance on buyer account.");
+  throw new Error(`Timed out waiting for the order to be ${what}`);
+}
+
+/** Waits past a contract deadline, with room for the ledger's clock to catch up. */
+async function waitUntil(epochMs: number, what: string): Promise<void> {
+  log(`  waiting for ${what}`);
+  await sleep(Math.max(0, epochMs - Date.now()) + 12_000);
 }
 
 async function main(): Promise<void> {
-  checkStellarCli();
-
-  // 3. Load contract ID from deployments/testnet.json (9.23), deploying if needed.
-  if (FRESH || !existsSync(DEPLOYMENT_FILE)) {
-    const deployScript = resolve(process.cwd(), "scripts/deploy-protect.mjs");
-    if (!existsSync(deployScript)) {
-      console.error(
-        "[demo:protected] deployments/testnet.json is missing and scripts/deploy-protect.mjs was not found.",
-      );
-      process.exit(1);
-    }
-    console.log("[demo:protected] Deploying protect contract to testnet...");
-    execFileSync(process.execPath, [deployScript], { stdio: "inherit" });
-  }
-  const deployment = JSON.parse(readFileSync(DEPLOYMENT_FILE, "utf8")) as { contractId?: string };
-  const contractId = deployment.contractId;
-  if (!contractId) {
-    throw new Error("deployments/testnet.json does not contain a contractId.");
-  }
-
-  // 4. Verify API /health reports protected payments enabled with the same contract ID.
-  const healthRes = await fetch(`${API_URL}/health`);
-  const health = (await healthRes.json()) as {
-    protectedPayments?: { enabled?: boolean; contractId?: string };
-  };
-  if (!health.protectedPayments?.enabled || health.protectedPayments.contractId !== contractId) {
-    console.error("[demo:protected] API is not configured for this contract. Restart with:");
-    console.error("  PROTECTED_PAYMENTS_ENABLED=true");
-    console.error("  SOROBAN_RPC_URL=https://soroban-testnet.stellar.org");
-    console.error(`  PROTECT_CONTRACT_ID=${contractId}`);
-    process.exit(1);
-  }
-
-  // 5. Generate & fund throwaway seller and buyer accounts.
-  const server = new Horizon.Server(HORIZON_URL);
-  const seller = Keypair.random();
-  const buyer = Keypair.random();
-  await fundWithFriendbot(seller.publicKey());
-  await fundWithFriendbot(buyer.publicKey());
-  await addUsdcTrustline(seller, server);
-  await addUsdcTrustline(buyer, server);
-
-  // 6. Fund buyer with testnet USDC.
-  if (process.env.DEMO_USDC_FUNDER_SECRET) {
-    const funder = Keypair.fromSecret(process.env.DEMO_USDC_FUNDER_SECRET);
-    const funderAcct = await server.loadAccount(funder.publicKey());
-    const usdc = new Asset("USDC", TESTNET_USDC_ISSUER);
-    const tx = new TransactionBuilder(funderAcct, {
-      fee: "1000",
-      networkPassphrase: Networks.TESTNET,
-    })
-      .addOperation(
-        Operation.payment({
-          destination: buyer.publicKey(),
-          asset: usdc,
-          amount: "5.0000000",
-        }),
-      )
-      .setTimeout(60)
-      .build();
-    tx.sign(funder);
-    await server.submitTransaction(tx);
-  } else {
-    await waitForUsdcBalance(server, buyer.publicKey());
-  }
-
-  // 7. Log in as seller and create a protected link (60s accept / 60s release).
-  const { token } = await loginAsSeller(API_URL, seller);
-  const createRes = await fetch(`${API_URL}/links`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
-      title: "Protected Demo Order",
-      amount: "1.00",
-      asset: { code: "USDC", issuer: TESTNET_USDC_ISSUER },
-      protection: { acceptSecs: 60, releaseSecs: 60 },
-    }),
+  if ((process.env.STELLAR_NETWORK ?? "testnet") !== "testnet") throw new Error("This script is testnet only.");
+  const config = await call<{ contractId: string }>("/protected/config").catch((err: Error) => {
+    throw new Error(`The API at ${API_URL} is not serving protected payments (${err.message})`);
   });
-  if (!createRes.ok) {
-    throw new Error(`POST /links failed: HTTP ${createRes.status} ${await createRes.text()}`);
+  log(`contract ${config.contractId}`);
+
+  const [seller, buyer] = [await newAccount(), await newAccount()];
+  await buyUsdc(buyer, "20");
+  const { token } = await loginAsSeller(API_URL, seller.secret());
+  const asSeller = { authorization: `Bearer ${token}` };
+  log(`seller ${seller.publicKey()}`);
+  log(`buyer  ${buyer.publicKey()} holds ${await usdcBalance(buyer.publicKey())} USDC`);
+
+  const createLink = async (title: string, amount: string) => {
+    const { link } = await call<{ link: { id: string } }>(
+      "/links",
+      { title, amount, assetCode: "USDC", protection: WINDOWS },
+      asSeller,
+    );
+    return link.id;
+  };
+  const act = async (linkId: string, action: string, signer: Keypair, body: object, headers = {}) => {
+    const prepared = await call<Prepared>(`/links/${linkId}/protected/${action}`, body, headers);
+    const tx = TransactionBuilder.fromXDR(prepared.xdr, prepared.networkPassphrase);
+    tx.sign(signer);
+    const { txHash } = await call<{ txHash: string }>(`/links/${linkId}/protected/submit`, {
+      preparedId: prepared.preparedId,
+      signedXdr: tx.toXDR(),
+    });
+    log(`  ${action.padEnd(8)} https://stellar.expert/explorer/testnet/tx/${txHash}`);
+  };
+  const pay = async (linkId: string) => {
+    await act(linkId, "pay", buyer, { buyer: buyer.publicKey() });
+    return waitFor(linkId, "held", (o) => o.state === "held");
+  };
+  const expectBalance = async (who: string, address: string, expected: number) => {
+    const actual = await usdcBalance(address);
+    if (Math.abs(actual - expected) > 1e-7) throw new Error(`${who} holds ${actual} USDC, expected ${expected}`);
+    log(`  ${who} holds ${actual} USDC, as expected`);
+  };
+
+  const open = await createLink("Hand-dyed adire, two yards", "4.00");
+  log(`open link  ${WEB_URL}/pay/${open}`);
+  log(`record     ${WEB_URL}/s/${seller.publicKey()}`);
+  if (!process.argv.includes("--run")) {
+    log(`buyer key  ${buyer.secret()} (import into a testnet wallet to pay the link)`);
+    return;
   }
-  const { link } = (await createRes.json()) as { link: { id: string; reference: string } };
 
-  console.log("\n=== Protected Payment Demo Ready ===");
-  console.log(`Checkout URL : ${WEB_URL}/pay/${link.id}`);
-  console.log(`Receipt URL  : ${WEB_URL}/r/${link.reference}`);
-  console.log(`Dashboard URL: ${WEB_URL}/dashboard`);
-  console.log(`Contract     : https://stellar.expert/explorer/testnet/contract/${contractId}`);
-  console.log(`Buyer secret : ${buyer.secret()}  (import into a testnet wallet)`);
+  log("ignored: the seller never accepts");
+  const ignored = await createLink("Leather sandals, size 42", "5.00");
+  const held = await pay(ignored);
+  await expectBalance("buyer", buyer.publicKey(), 15);
+  await waitUntil(held.acceptDeadline, "the accept window to close");
+  await act(ignored, "reclaim", buyer, { orderId: held.orderId, source: buyer.publicKey() });
+  await waitFor(ignored, "reclaimed", (o) => o.state === "reclaimed");
+  await expectBalance("buyer", buyer.publicKey(), 20);
+  await expectBalance("seller", seller.publicKey(), 0);
 
-  if (PAY) {
-    console.log("\n[demo:protected] --pay: preparing buyer payment...");
-    const prepPayRes = await fetch(`${API_URL}/links/${link.id}/protected/pay`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ buyer: buyer.publicKey() }),
-    });
-    if (!prepPayRes.ok) {
-      throw new Error(`POST /links/${link.id}/protected/pay failed: HTTP ${prepPayRes.status} ${await prepPayRes.text()}`);
-    }
-    const prepPay = (await prepPayRes.json()) as {
-      preparedId: string;
-      xdr: string;
-      networkPassphrase: string;
-    };
-    const payTx = TransactionBuilder.fromXDR(prepPay.xdr, prepPay.networkPassphrase);
-    payTx.sign(buyer);
-    const submitPayRes = await fetch(`${API_URL}/links/${link.id}/protected/submit`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ preparedId: prepPay.preparedId, signedXdr: payTx.toXDR() }),
-    });
-    if (!submitPayRes.ok) {
-      throw new Error(`POST /links/${link.id}/protected/submit (pay) failed: HTTP ${submitPayRes.status} ${await submitPayRes.text()}`);
-    }
-    console.log("[demo:protected] Buyer payment submitted. Waiting for held order...");
+  log("accepted: the seller accepts and the buyer confirms");
+  const accepted = await createLink("Aso oke headwrap", "6.00");
+  const first = await pay(accepted);
+  await act(accepted, "accept", seller, { orderId: first.orderId }, asSeller);
+  await waitFor(accepted, "accepted", (o) => o.state === "accepted");
+  await act(accepted, "confirm", buyer, { orderId: first.orderId, buyer: buyer.publicKey() });
+  await waitFor(accepted, "released", (o) => o.state === "released");
+  await expectBalance("seller", seller.publicKey(), 6);
 
-    let orderId: string | undefined;
-    const pollUntil = Date.now() + 60_000;
-    while (Date.now() < pollUntil) {
-      const linkRes = await fetch(`${API_URL}/links/${link.id}`);
-      if (linkRes.ok) {
-        const body = (await linkRes.json()) as {
-          link?: { protection?: { orders?: Array<{ orderId: string; state: string }> } | null };
-        };
-        const held = body.link?.protection?.orders?.find((o) => o.state === "held");
-        if (held) {
-          orderId = held.orderId;
-          break;
-        }
-      }
-      await new Promise((r) => setTimeout(r, 2_000));
-    }
-    if (!orderId) {
-      throw new Error("Timed out waiting for protected order to appear in held state.");
-    }
+  log("refunded: part goes back, the rest is released on time");
+  const refunded = await createLink("Beaded necklace, set of three", "3.00");
+  const second = await pay(refunded);
+  await act(refunded, "accept", seller, { orderId: second.orderId }, asSeller);
+  const running = await waitFor(refunded, "accepted", (o) => o.state === "accepted");
+  await act(refunded, "refund", seller, { orderId: second.orderId, amount: "1.00" }, asSeller);
+  await waitFor(refunded, "part refunded", (o) => Number(o.remaining) === 2);
+  await waitUntil(running.releaseAt!, "the release time");
+  await act(refunded, "release", seller, { orderId: second.orderId }, asSeller);
+  await waitFor(refunded, "released", (o) => o.state === "released");
+  await expectBalance("seller", seller.publicKey(), 8);
+  await expectBalance("buyer", buyer.publicKey(), 12);
 
-    console.log(`[demo:protected] Order ${orderId} is held. Preparing seller accept...`);
-    const prepAcceptRes = await fetch(`${API_URL}/links/${link.id}/protected/accept`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${token}`,
-        "idempotency-key": `demo-accept-${orderId}`,
-      },
-      body: JSON.stringify({ orderId }),
-    });
-    if (!prepAcceptRes.ok) {
-      throw new Error(`POST /links/${link.id}/protected/accept failed: HTTP ${prepAcceptRes.status} ${await prepAcceptRes.text()}`);
-    }
-    const prepAccept = (await prepAcceptRes.json()) as {
-      preparedId: string;
-      xdr: string;
-      networkPassphrase: string;
-    };
-    const acceptTx = TransactionBuilder.fromXDR(prepAccept.xdr, prepAccept.networkPassphrase);
-    acceptTx.sign(seller);
-    const submitAcceptRes = await fetch(`${API_URL}/links/${link.id}/protected/submit`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ preparedId: prepAccept.preparedId, signedXdr: acceptTx.toXDR() }),
-    });
-    if (!submitAcceptRes.ok) {
-      throw new Error(`POST /links/${link.id}/protected/submit (accept) failed: HTTP ${submitAcceptRes.status} ${await submitAcceptRes.text()}`);
-    }
-    console.log(`[demo:protected] Seller accept submitted for order ${orderId}.`);
-  }
+  const record = await call<{ counts: Record<string, number> }>(`/sellers/${seller.publicKey()}/record`);
+  log(`seller record ${JSON.stringify(record.counts)}`);
+  log("all three outcomes checked");
 }
 
 main().catch((err) => {
