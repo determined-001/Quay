@@ -12,16 +12,12 @@
  * Every key is generated here, used once and holds test money only. This file is a client: it lives
  * outside the server trees that `scripts/check-no-server-signing.mjs` scans.
  */
-import { Asset, Horizon, Keypair, Networks, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
+import { type Keypair, TransactionBuilder } from "@stellar/stellar-sdk";
 import { loginAsSeller } from "./lib/sep10-login";
+import { buyUsdc, newAccount, usdcBalance } from "./lib/testnet";
 
 const API_URL = (process.env.QUAY_API_URL ?? "http://localhost:8787").replace(/\/$/, "");
 const WEB_URL = (process.env.QUAY_WEB_URL ?? "http://localhost:3000").replace(/\/$/, "");
-const USDC = new Asset(
-  "USDC",
-  process.env.USDC_ISSUER_TESTNET ?? "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
-);
-const horizon = new Horizon.Server(process.env.HORIZON_URL ?? "https://horizon-testnet.stellar.org");
 /** The shortest windows the testnet contract allows. */
 const WINDOWS = { acceptSecs: 60, releaseSecs: 60 };
 
@@ -50,47 +46,6 @@ async function call<T>(path: string, body?: unknown, headers: Record<string, str
   });
   if (!res.ok) throw new Error(`${path} answered ${res.status}: ${await res.text()}`);
   return (await res.json()) as T;
-}
-
-async function submitClassic(kp: Keypair, ...ops: ReturnType<typeof Operation.changeTrust>[]): Promise<void> {
-  const builder = new TransactionBuilder(await horizon.loadAccount(kp.publicKey()), {
-    fee: "10000",
-    networkPassphrase: Networks.TESTNET,
-  });
-  for (const op of ops) builder.addOperation(op);
-  const tx = builder.setTimeout(60).build();
-  tx.sign(kp);
-  await horizon.submitTransaction(tx);
-}
-
-async function newAccount(): Promise<Keypair> {
-  const kp = Keypair.random();
-  const res = await fetch(`https://friendbot.stellar.org/?addr=${kp.publicKey()}`);
-  if (!res.ok) throw new Error(`Friendbot answered ${res.status}`);
-  await submitClassic(kp, Operation.changeTrust({ asset: USDC }));
-  return kp;
-}
-
-/** Buys test USDC with Friendbot's XLM on the testnet exchange: there is no faucet a script can call. */
-async function buyUsdc(kp: Keypair, amount: string): Promise<void> {
-  await submitClassic(
-    kp,
-    Operation.pathPaymentStrictReceive({
-      sendAsset: Asset.native(),
-      sendMax: "2000",
-      destination: kp.publicKey(),
-      destAsset: USDC,
-      destAmount: amount,
-    }),
-  );
-}
-
-async function usdcBalance(address: string): Promise<number> {
-  const account = await horizon.loadAccount(address);
-  const line = account.balances.find(
-    (b) => "asset_issuer" in b && b.asset_code === "USDC" && b.asset_issuer === USDC.getIssuer(),
-  );
-  return Number(line?.balance ?? 0);
 }
 
 async function ordersOf(linkId: string): Promise<Order[]> {

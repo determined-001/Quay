@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { LOCAL_API_URL, LOCAL_WEB_URL, isLiveRun, liveWebUrl } from "./e2e/urls";
+import { LOCAL_API_URL, LOCAL_WEB_URL, isLiveRun, isTestnetRun, liveWebUrl, testnetWebUrl } from "./e2e/urls";
 
 /**
  * Two suites, one config (issue 5.7):
@@ -11,6 +11,9 @@ import { LOCAL_API_URL, LOCAL_WEB_URL, isLiveRun, liveWebUrl } from "./e2e/urls"
  *   `pnpm e2e:live`  → project `live`: boots nothing; asserts the deployed
  *                      demo's stranger path and scans it for placeholder
  *                      strings. `pnpm sweep` runs this after the uptime check.
+ *   `pnpm e2e:testnet` → project `testnet`: boots nothing; drives protected
+ *                      payments through real wallet signatures and the
+ *                      contract on Stellar testnet. Takes minutes.
  *
  * `webServer` and `globalSetup` are only valid at the TOP level of this
  * config (nesting them in a `projects[]` entry is a TS2769 build error), so
@@ -18,6 +21,7 @@ import { LOCAL_API_URL, LOCAL_WEB_URL, isLiveRun, liveWebUrl } from "./e2e/urls"
  * run was invoked (see `isLiveRun`).
  */
 const IS_LIVE = isLiveRun();
+const IS_TESTNET = isTestnetRun();
 
 export default defineConfig({
   testDir: "./e2e",
@@ -39,12 +43,23 @@ export default defineConfig({
   projects: [
     { name: "local", testDir: "./e2e/local", use: { ...devices["Desktop Chrome"] } },
     { name: "live", testDir: "./e2e/live", use: { ...devices["Desktop Chrome"] } },
+    // Listed only when asked for, so a bare `playwright test` never spends testnet minutes.
+    ...(IS_TESTNET
+      ? [
+          {
+            name: "testnet",
+            testDir: "./e2e/testnet",
+            // PW_CHANNEL=msedge uses an installed browser instead of Playwright's own.
+            use: { ...devices["Desktop Chrome"], baseURL: testnetWebUrl(), channel: process.env.PW_CHANNEL },
+          },
+        ]
+      : []),
   ],
   // A bare `playwright test` (no --project) must not quietly hit the deployed
   // site from a PR run: everything under e2e/live is tagged @live and
   // filtered out unless this is an explicit live invocation.
   grepInvert: IS_LIVE ? undefined : /@live/,
-  webServer: IS_LIVE
+  webServer: IS_LIVE || IS_TESTNET
     ? undefined
     : [
         {
