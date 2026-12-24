@@ -9,18 +9,29 @@ const counts = (c: Partial<Record<string, number>> = {}) => ({
   refunded: 0,
   reclaimed: 0,
   released: 0,
+  confirmedByBuyer: 0,
   ...c,
 });
-const render = (c: ReturnType<typeof counts>, firstSeenAt: string | null = null) =>
-  renderToString(<SellerRecordCard address={SELLER} record={{ counts: c, firstSeenAt }} />)
+const render = (c: ReturnType<typeof counts>, firstSeenAt: string | null = null, transactionsPublic = true) =>
+  renderToString(<SellerRecordCard address={SELLER} record={{ counts: c, firstSeenAt, transactionsPublic }} />)
     .replace(/<!-- -->/g, "")
     .replace(/<span class="mono">(\d+)<\/span>/g, "$1")
     .replace(/&#x27;/g, "'");
 
 describe("SellerRecordCard", () => {
   it("shows every count including zeros, each linking to its section", () => {
-    const html = render(counts({ paid: 5, accepted: 4, refunded: 1, released: 3 }), "2025-01-01T00:00:00.000Z");
-    for (const text of ["Paid 5 times", "Accepted 4", "Refunded 1", "Reclaimed by buyers 0", "Released 3"]) {
+    const html = render(
+      counts({ paid: 5, accepted: 4, refunded: 1, released: 3, confirmedByBuyer: 1 }),
+      "2025-01-01T00:00:00.000Z",
+    );
+    for (const text of [
+      "Paid 5 times",
+      "Accepted 4",
+      "Refunded 1",
+      "Reclaimed by buyers 0",
+      "Confirmed by buyer 1",
+      "Collected on timeout 2",
+    ]) {
       expect(html).toContain(text);
     }
     for (const kind of ["paid", "accepted", "refunded", "reclaimed", "released"]) {
@@ -29,6 +40,13 @@ describe("SellerRecordCard", () => {
     expect(html).toContain('aria-label="Refunded 1: see the 1 transaction"');
     expect(html).toContain("since 1 Jan 2025");
     expect(html).toContain("These are counts of on-chain facts, not a rating.");
+  });
+
+  it("shows the same counts without links when transactions are not listed", () => {
+    const html = render(counts({ paid: 5, refunded: 1 }), null, false);
+    expect(html).toContain("Paid 5 times");
+    expect(html).toContain("Refunded 1");
+    expect(html).not.toContain("?show=");
   });
 
   it("uses singular wording and omits the date when there is none", () => {

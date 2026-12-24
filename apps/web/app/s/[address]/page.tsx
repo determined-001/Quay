@@ -9,7 +9,7 @@ import ThemeToggle from "../../components/ThemeToggle";
 import { api, CheckoutError, type PublicSellerRecord } from "../../../lib/api";
 import { addressUrl, contractUrl, networkLabel } from "../../../lib/explorer";
 import { protectedPaymentsEnabled } from "../../../lib/protected-payments";
-import { BadgeSnippet, CopyText, RecordSections } from "./RecordSections";
+import { CopyText, RecordSections } from "./RecordSections";
 
 type Params = Promise<{ address: string }>;
 
@@ -77,8 +77,7 @@ export default async function SellerRecordPage({
         ) : (
           <>
             <SellerRecordCard address={address} record={record} note={false} />
-            <RecordSections address={address} record={record} show={show} />
-            <BadgeSnippet address={address} />
+            {record.transactionsPublic && <RecordSections address={address} record={record} show={show} />}
           </>
         )}
 
@@ -95,6 +94,18 @@ export default async function SellerRecordPage({
                 {short(record.contractId)}
               </a>{" "}
               on Stellar {networkLabel()}.
+            </p>
+          )}
+          {record && record.counts.paid > 0 && (
+            <p>
+              &ldquo;Confirmed by buyers&rdquo; means the buyer said the order arrived. &ldquo;Collected on
+              timeout&rdquo; means nobody said anything and the seller took the money when the wait ended.
+            </p>
+          )}
+          {record && !record.transactionsPublic && (
+            <p>
+              This page shows totals only. The seller has not chosen to list each transaction, but every one
+              of them is on Stellar&apos;s public ledger.
             </p>
           )}
           <p>

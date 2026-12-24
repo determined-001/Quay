@@ -838,12 +838,20 @@ export interface SellerRecordEntry {
   closedAt: string;
 }
 
+export interface SellerSettings {
+  /** Whether the public seller page lists each transaction, or only the counts. */
+  showTransactions: boolean;
+}
+
 export interface PublicSellerRecord {
   seller: string;
   network: string;
   contractId: string;
   audited: boolean;
-  counts: Record<SellerRecordKind, number>;
+  /** `confirmedByBuyer` is the part of `released` where the buyer said the order arrived. */
+  counts: Record<SellerRecordKind | "confirmedByBuyer", number>;
+  /** False unless the seller chose to list each transaction; `recent` is then empty. */
+  transactionsPublic: boolean;
   firstSeenAt: string | null;
   lastSeenAt: string | null;
   recent: Record<SellerRecordKind, SellerRecordEntry[]>;
@@ -876,6 +884,9 @@ export const api = {
     }),
   getProtectConfig: () => http<ProtectConfig>("/protected/config"),
 
+  getSellerSettings: () => http<SellerSettings>("/seller/settings"),
+  saveSellerSettings: (settings: SellerSettings) =>
+    http<SellerSettings>("/seller/settings", { method: "PUT", body: JSON.stringify(settings) }),
   getSellerRecord: (address: string) =>
     http<PublicSellerRecord>(`/sellers/${encodeURIComponent(address)}/record`, { credentials: "omit" }),
 
