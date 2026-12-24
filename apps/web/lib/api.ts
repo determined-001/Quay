@@ -1,3 +1,4 @@
+import { protectedErrorCopy, toProtectedError } from "./protected-errors";
 import type {
   AssetRef,
   KycFieldSpec,
@@ -598,8 +599,13 @@ export function describeError(err: CheckoutError): string {
       return "The signed transaction did not match the prepared refund. Start again and sign the exact transaction.";
     case "fee_bump_not_supported":
       return "The wallet returned a fee-bump transaction, which refunds do not support. Nothing was sent.";
-    default:
+    default: {
+      const protectedCode = toProtectedError(err);
+      if (protectedCode !== "unavailable") {
+        return protectedErrorCopy(protectedCode);
+      }
       return "An unexpected error occurred. Please try again.";
+    }
   }
 }
 
