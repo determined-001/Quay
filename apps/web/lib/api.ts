@@ -205,6 +205,29 @@ export interface PaidWithItem {
   amount: string;
 }
 
+/** One protected order on a receipt. Never carries the buyer's wallet. Times are epoch ms. */
+export interface ReceiptOrder {
+  orderId: string;
+  contractId: string;
+  state: ProtectionView["orders"][number]["state"];
+  amount: string;
+  /** Still in the contract. */
+  held: string;
+  /** Refunded by the seller or taken back by the buyer. */
+  returned: string;
+  /** Paid to the seller. */
+  released: string;
+  paidAt: number;
+  acceptDeadline: number;
+  releaseAt: number | null;
+  events: {
+    kind: "paid" | "accepted" | "refunded" | "reclaimed" | "confirmed" | "released";
+    amount: string;
+    txHash: string;
+    at: number;
+  }[];
+}
+
 /** Fields exposed on the public receipt — never includes seller PII. */
 export interface PublicReceipt {
   reference: string;
@@ -221,6 +244,10 @@ export interface PublicReceipt {
   refundedAmount?: string;
   /** The confirmed refunds, oldest first. Absent while refunds are off. */
   refunds?: ReceiptRefund[];
+  /** When the money arrived. Absent on responses from an older API. */
+  paidAt?: number | null;
+  /** The protected payments made on this link, oldest first. Empty for an ordinary link. */
+  orders?: ReceiptOrder[];
   createdAt: number;
   updatedAt: number;
 }

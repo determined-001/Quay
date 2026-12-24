@@ -631,7 +631,7 @@ export function LinkDetailClient({ id }: { id: string }) {
       <section className="panel">
         <h2>Receipt</h2>
         <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
-          Share this link with the buyer for proof of payment.
+          Share this with the buyer as proof of payment. It opens once the link has been paid.
         </p>
         <TimelineClient linkId={link.id} reference={link.reference} />
       </section>

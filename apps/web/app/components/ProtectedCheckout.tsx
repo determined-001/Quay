@@ -71,7 +71,7 @@ function TimeLeft({ until, windowSecs, now, label }: { until: number; windowSecs
 }
 
 export interface ProtectedCheckoutProps {
-  link: Pick<PaymentLink, "id" | "title" | "amount" | "asset" | "destination">;
+  link: Pick<PaymentLink, "id" | "reference" | "title" | "amount" | "asset" | "destination">;
   protection: ProtectionView;
   /** False once the link has expired or been cancelled. An order already paid carries on. */
   payable: boolean;
@@ -353,6 +353,18 @@ export function ProtectedCheckout({
             </a>
           </p>
         </div>
+      )}
+
+      {!showPay && (
+        <p className="protected__receipt">
+          <a
+            href={`/r/${encodeURIComponent(link.reference)}`}
+            className="stage__link"
+            {...(embed ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+          >
+            View receipt
+          </a>
+        </p>
       )}
 
       {!showPay && !open && payable && order?.state !== "released" && (

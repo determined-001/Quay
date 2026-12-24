@@ -36,7 +36,7 @@ export function TimelineClient({
     <div className="tl-receipt-row">
       <code className="mono tl-receipt-url">{receiptUrl}</code>
       <button className="btn" onClick={copyLink}>
-        {copied ? "Copied!" : "Copy receipt link"}
+        {copied ? "Copied" : "Copy receipt link"}
       </button>
     </div>
   );

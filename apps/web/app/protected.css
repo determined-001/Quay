@@ -41,6 +41,7 @@
 .stage__body .confirm p.err { color: var(--red); }
 
 .protected__pay { margin-bottom: 8px; }
+.protected .protected__receipt { margin: 0 0 14px; font-size: 13.5px; }
 .protected .protected__limit { margin: 14px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
 .protected .seller-record { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--hairline); }
 

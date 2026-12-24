@@ -51,6 +51,20 @@ export function formatWindow(seconds?: number | null): string | null {
   return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
+/** A date that still makes sense years later, e.g. "24 Dec 2026, 17:01 UTC". `ms` is epoch ms. */
+export function formatDateTime(ms: number, timeZone?: string): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZoneName: "short",
+    ...(timeZone ? { timeZone } : {}),
+  }).format(new Date(ms));
+}
+
 /** The absolute local date and time with the zone, e.g. "12 Dec, 14:00 GMT+1".
  *  Pass `timeZone` (IANA name) to pin the zone in tests. */
 export function formatDeadline(ts: number, timeZone?: string): string {

@@ -393,6 +393,7 @@ export default function CheckoutClient({
           <div className="k">Transaction</div>
           <div className="v">{link.txHash ?? "confirmed on-chain"}</div>
         </div>
+        <ReceiptLink reference={link.reference} embed={embed} />
         {embed && (
           <button
             type="button"
@@ -576,5 +577,19 @@ export default function CheckoutClient({
         </p>
       )}
     </div>
+  );
+}
+
+function ReceiptLink({ reference, embed }: { reference: string; embed?: boolean }) {
+  return (
+    <p style={{ marginTop: 16, fontSize: 14 }}>
+      <a
+        href={`/r/${encodeURIComponent(reference)}`}
+        className="explorer-link"
+        {...(embed ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+      >
+        View receipt
+      </a>
+    </p>
   );
 }
