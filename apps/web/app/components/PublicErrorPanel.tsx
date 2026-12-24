@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AlertIcon } from "./dashboard/icons";
 
 export interface PublicErrorPanelProps {
   isUnreachable?: boolean;
@@ -21,7 +22,7 @@ export function PublicErrorPanel({
         {isUnreachable ? (
           <>
             <div className="error-icon" aria-hidden>
-              ⚡
+              <AlertIcon />
             </div>
             <p className="title">{title ?? "Unable to load this payment link"}</p>
             <p className="muted">

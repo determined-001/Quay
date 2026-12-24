@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { api, CheckoutError } from "../../../lib/api";
 import { getProtectedSellerRecord, protectedPaymentsEnabled } from "../../../lib/protected-payments";
-import { SellerRecordCard } from "../../components/SellerRecordCard";
 import CheckoutClient from "../../components/CheckoutClient";
 import Logo from "../../components/Logo";
 import NetworkChip from "../../components/NetworkChip";
@@ -92,10 +91,7 @@ export default async function PayPage({
         </header>
       )}
       <div className={isEmbed ? "panel panel--embed" : "panel"}>
-        <CheckoutClient initial={data} embed={isEmbed} payWith={pay === "link-asset" ? "link-asset" : "any"} />
-        {record?.counts && (
-          <SellerRecordCard address={data.link.destination} record={record} compact={isEmbed} />
-        )}
+        <CheckoutClient initial={data} embed={isEmbed} payWith={pay === "link-asset" ? "link-asset" : "any"} record={record} />
       </div>
     </main>
   );

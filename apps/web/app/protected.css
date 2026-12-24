@@ -1,0 +1,53 @@
+/*
+ * The buyer's protected order: three stages down one line. Before paying they explain the deal;
+ * afterwards the stage happening now carries the clock and the action. Tokens are in globals.css.
+ */
+.protected { text-align: left; }
+.protected .protected__kind { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
+.protected .title { margin-bottom: 14px; }
+.protected .amount-hero { font-size: clamp(40px, 13vw, 54px); }
+
+.stages { list-style: none; margin: 30px 0 24px; padding: 0; }
+.stage { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 14px; padding-bottom: 22px; }
+.stage:last-child { padding-bottom: 0; }
+.stage::before { content: ""; position: absolute; left: 13.5px; top: 32px; bottom: 4px; width: 1px; background: var(--hairline-strong); }
+.stage:last-child::before { display: none; }
+.stage__mark { width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; color: var(--muted); box-shadow: inset 0 0 0 1px var(--hairline-strong); transition: background 0.5s var(--ease), color 0.5s var(--ease), box-shadow 0.5s var(--ease); }
+.stage__body { min-width: 0; padding-top: 3px; }
+.stage__body p { margin: 4px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+.stage__body .stage__title { margin: 0; font-size: 15px; font-weight: 500; line-height: 1.4; color: var(--text); }
+.stage__body .err { color: var(--red); margin-top: 10px; }
+.stage[data-mark="next"] .stage__title { color: var(--muted); }
+.stage[data-mark="now"] .stage__mark { color: var(--text); box-shadow: inset 0 0 0 1.5px var(--text); }
+.stage[data-mark="done"] .stage__mark { background: var(--accent); color: var(--accent-ink); box-shadow: none; }
+.stage[data-mark="done"]::before { background: var(--accent); }
+.stage[data-mark="missed"] .stage__mark { color: var(--red); box-shadow: inset 0 0 0 1.5px var(--red); }
+.stage__link { display: inline-flex; align-items: center; gap: 4px; color: var(--text); text-decoration: underline; text-decoration-color: var(--hairline-hover); text-underline-offset: 3px; }
+.stage__link:hover { text-decoration-color: currentColor; }
+.stage .btn { margin-top: 14px; }
+.stage .btn + .btn { margin-top: 8px; }
+
+.timeleft { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 2px 10px; margin: 10px 0 12px; }
+.timeleft__value { font-size: 34px; font-weight: 600; line-height: 1.1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; color: var(--text); }
+.timeleft__label { font-size: 13px; color: var(--muted); }
+.timeleft__track { grid-column: 1 / -1; height: 3px; margin-top: 8px; border-radius: 3px; background: var(--hairline-strong); overflow: hidden; }
+.timeleft__track > span { display: block; height: 100%; border-radius: inherit; background: var(--amber); transform-origin: left; transition: transform 1s linear; }
+
+.sent { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; font-size: 13.5px; line-height: 1.5; color: var(--muted); }
+.sent > span:nth-child(2) { flex: 1 1 200px; }
+.sent .spinner { flex: none; }
+.confirm { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--hairline); }
+.stage__body .confirm p { color: var(--text); }
+.stage__body .confirm p.err { color: var(--red); }
+
+.protected__pay { margin-bottom: 8px; }
+.protected .protected__limit { margin: 14px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+.protected .seller-record { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--hairline); }
+
+.protected.checkout--embed .stages { margin: 18px 0 16px; }
+.protected.checkout--embed .stage { padding-bottom: 14px; }
+.protected.checkout--embed .timeleft__value { font-size: 26px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .stage__mark, .timeleft__track > span { transition: none; }
+}

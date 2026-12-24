@@ -3,7 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import PayPage from "../app/pay/[id]/page";
 import { api } from "../lib/api";
 
-vi.mock("../app/components/CheckoutClient", () => ({ default: () => <p>pay here</p> }));
+// The checkout draws the card itself, so the counts can move with the order.
+vi.mock("../app/components/CheckoutClient", () => ({
+  default: ({ record }: { record: object | null }) => (
+    <p>pay here{record ? ", record with protected payments" : ""}</p>
+  ),
+}));
 
 const data = (protection: object | null) =>
   ({
