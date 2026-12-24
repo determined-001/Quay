@@ -113,11 +113,18 @@ async function waitForWallet(k: Kit): Promise<void> {
 export async function connectWallet(): Promise<string | null> {
   const k = await kit();
   await waitForWallet(k);
+  // The kit draws its list, checks every wallet again, and only then listens for a choice: a click
+  // in that gap leaves the dialog stuck open. The check has just run, so hand it the answer.
+  const refresh = k.refreshSupportedWallets;
   try {
+    const wallets = await refresh.call(k);
+    k.refreshSupportedWallets = async () => wallets;
     const { address } = await k.authModal();
     return address || null;
   } catch {
     return null;
+  } finally {
+    k.refreshSupportedWallets = refresh;
   }
 }
 
