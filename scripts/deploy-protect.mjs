@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 /**
- * Deploys `quay-protect` and records what was deployed in deployments/<network>.json.
+ * Deploys `quay-protect` and records what was deployed in deployments/<network>.json, or
+ * `quay-protect-v2` with `--contract quay-protect-v2`, in deployments/<network>-v2.json.
  *
  *   stellar keys generate quay-deployer --network testnet --fund
  *   node scripts/deploy-protect.mjs --network testnet --source quay-deployer
+ *
+ * `--wasm <file>` deploys that file instead of building one. Use the `quay-protect-wasm` artifact of
+ * the Contracts workflow: it is built with the pinned Rust, so anyone can compare its hash.
  *
  * `--source` is a stellar-cli identity NAME, never a secret. The deployer has no
  * power over the contract once it is deployed: there is no admin and no upgrade.
@@ -29,6 +33,30 @@ export const NETWORKS = {
 
 const PROOF_ACTIONS = ["pay", "accept", "refund", "reclaim", "confirm", "release"];
 
+export const V2_NETWORKS = {
+  testnet: {
+    usdcIssuer: NETWORKS.testnet.usdcIssuer,
+    config: {
+      // Circle's TokenMessengerMinter, and the EVM chains a refund may go to: Ethereum Sepolia,
+      // Avalanche Fuji, OP Sepolia, Arbitrum Sepolia, Base Sepolia, Polygon Amoy and Arc.
+      messenger: "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
+      domains: [0, 1, 2, 3, 6, 7, 26],
+      // Must never be above `max_action` of the arrival contract: see `register` in the contract.
+      ...NETWORKS.testnet.config,
+      referee_secs: 604800,
+    },
+  },
+};
+
+const CONTRACTS = {
+  "quay-protect": { networks: NETWORKS, record: "", proof: PROOF_ACTIONS },
+  "quay-protect-v2": {
+    networks: V2_NETWORKS,
+    record: "-v2",
+    proof: ["register", "arrive", ...PROOF_ACTIONS, "dispute", "resolve"],
+  },
+};
+
 export function parseArgs(argv) {
   const value = (flag) => {
     const at = argv.indexOf(flag);
@@ -42,18 +70,26 @@ export function parseArgs(argv) {
   if (!source || /^S[A-Z2-7]{55}$/.test(source)) {
     throw new Error("--source must be a stellar-cli identity name, not a secret key");
   }
-  return { network, source };
+  const contract = value("--contract") ?? "quay-protect";
+  if (!Object.hasOwn(CONTRACTS, contract)) {
+    throw new Error(`--contract must be one of: ${Object.keys(CONTRACTS).join(", ")}`);
+  }
+  return { network, source, contract, wasm: value("--wasm") };
 }
 
-export function deployArgs({ wasm, source, network, token, config }) {
+/** The constructor takes separate settings in the first contract, and one struct in v2. */
+export function deployArgs({ wasm, source, network, token, config, contract = "quay-protect" }) {
+  const settings =
+    contract === "quay-protect-v2"
+      ? ["--config", JSON.stringify({ token, ...config })]
+      : ["--token", token, ...Object.entries(config).flatMap(([key, v]) => [`--${key}`, String(v)])];
   return [
     "contract", "deploy",
     "--wasm", wasm,
     "--source", source,
     "--network", network,
     "--",
-    "--token", token,
-    ...Object.entries(config).flatMap(([key, v]) => [`--${key}`, String(v)]),
+    ...settings,
   ];
 }
 
@@ -64,7 +100,7 @@ export function configMismatches(expected, token, actual) {
 }
 
 /** The new deployment record. A redeploy moves the old one into `previous`. */
-export function nextRecord(current, deployment) {
+export function nextRecord(current, deployment, actions = PROOF_ACTIONS) {
   const previous = [];
   if (current) {
     const { previous: older = [], ...last } = current;
@@ -74,7 +110,7 @@ export function nextRecord(current, deployment) {
     ...deployment,
     proof: {
       deployTx: deployment.deployTx,
-      ...Object.fromEntries(PROOF_ACTIONS.map((action) => [action, null])),
+      ...Object.fromEntries(actions.map((action) => [action, null])),
     },
     previous,
     deployTx: undefined,
@@ -94,11 +130,13 @@ function stellar(args, options = {}) {
 }
 
 function main() {
-  const { network, source } = parseArgs(process.argv.slice(2));
-  const { usdcIssuer, config } = NETWORKS[network];
+  const { network, source, contract, wasm: built } = parseArgs(process.argv.slice(2));
+  const { networks, record: suffix, proof } = CONTRACTS[contract];
+  const { usdcIssuer, config } = networks[network];
   const contracts = path.join(root, "contracts");
-  execFileSync("stellar", ["contract", "build"], { cwd: contracts, stdio: "inherit" });
-  const wasm = path.join(contracts, "target/wasm32v1-none/release/quay_protect.wasm");
+  if (!built) execFileSync("stellar", ["contract", "build"], { cwd: contracts, stdio: "inherit" });
+  const target = process.env.CARGO_TARGET_DIR ?? path.join(contracts, "target");
+  const wasm = built ?? path.join(target, "wasm32v1-none/release", `${contract.replaceAll("-", "_")}.wasm`);
   const wasmHash = stellar(["contract", "info", "hash", "--wasm", wasm]);
 
   const asset = `USDC:${usdcIssuer}`;
@@ -106,7 +144,7 @@ function main() {
   // Fails harmlessly when the asset contract already exists.
   spawnSync("stellar", ["contract", "asset", "deploy", "--asset", asset, "--source", source, "--network", network]);
 
-  const run = spawnSync("stellar", deployArgs({ wasm, source, network, token, config }), { encoding: "utf8" });
+  const run = spawnSync("stellar", deployArgs({ wasm, source, network, token, config, contract }), { encoding: "utf8" });
   process.stderr.write(run.stderr ?? "");
   if (run.status !== 0) throw new Error("deploy failed");
   const contractId = run.stdout.trim().split("\n").at(-1);
@@ -117,7 +155,7 @@ function main() {
   const wrong = configMismatches(config, token, actual);
   if (wrong.length) throw new Error(`deployed config differs: ${wrong.join(", ")}`);
 
-  const file = path.join(root, "deployments", `${network}.json`);
+  const file = path.join(root, "deployments", `${network}${suffix}.json`);
   const current = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
   const record = nextRecord(current, {
     network,
@@ -128,7 +166,7 @@ function main() {
     gitCommit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(),
     deployedAt: new Date().toISOString(),
     deployTx: lastTxHash(run.stderr ?? ""),
-  });
+  }, proof);
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
   console.log(`contract id: ${contractId}\nwasm hash:   ${wasmHash}\nrecorded in  ${path.relative(root, file)}`);

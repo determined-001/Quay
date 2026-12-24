@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["quay-protect"]
+members = ["quay-protect", "quay-protect-v2"]
 
 [profile.release]
 opt-level = "z"

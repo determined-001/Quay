@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Tripwire guard for `quay-protect` (issue 8.35 / #744):
-// fails CI if the contract gains an admin, upgrade, pause, sweep, or
+// Tripwire guard for `quay-protect` and `quay-protect-v2` (issue 8.35 / #744):
+// fails CI if a contract gains an admin, upgrade, pause, sweep, or
 // unexpected entry point, or if non-test Rust source writes config outside
 // `__constructor`.
 //
-//   node scripts/check-contract-surface.mjs --wasm <path-to-wasm> [--src contracts/quay-protect/src]
+//   node scripts/check-contract-surface.mjs [--contract quay-protect-v2] [--wasm <path>] [--src <dir>]
 
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
@@ -26,6 +26,22 @@ export const ALLOWED_FUNCTIONS = [
   "get_order",
   "config",
 ];
+
+/** The complete public interface of `quay-protect-v2`. The same rule applies. */
+export const ALLOWED_FUNCTIONS_V2 = [
+  ...ALLOWED_FUNCTIONS,
+  "register",
+  "deposit",
+  "confirm_evm",
+  "dispute",
+  "dispute_evm",
+  "resolve",
+  "get_terms",
+  "confirm_message",
+  "dispute_message",
+];
+
+const SURFACES = { "quay-protect": ALLOWED_FUNCTIONS, "quay-protect-v2": ALLOWED_FUNCTIONS_V2 };
 
 const FORBIDDEN_PATTERNS = [
   "update_current_contract_wasm",
@@ -55,12 +71,12 @@ function extractFunctionNames(specJson) {
 }
 
 /**
- * Checks a compiled contract interface JSON array against `ALLOWED_FUNCTIONS`.
+ * Checks a compiled contract interface JSON array against its allowed functions.
  * Fails on any extra function AND any missing function.
  */
-export function checkInterface(specJson) {
+export function checkInterface(specJson, functions = ALLOWED_FUNCTIONS) {
   const findings = [];
-  const allowed = new Set(ALLOWED_FUNCTIONS);
+  const allowed = new Set(functions);
   const found = new Set(extractFunctionNames(specJson));
 
   for (const name of found) {
@@ -68,7 +84,7 @@ export function checkInterface(specJson) {
       findings.push(`Unexpected contract entry point: "${name}" is not in ALLOWED_FUNCTIONS.`);
     }
   }
-  for (const name of ALLOWED_FUNCTIONS) {
+  for (const name of functions) {
     if (!found.has(name)) {
       findings.push(`Missing contract entry point: "${name}" is required by ALLOWED_FUNCTIONS.`);
     }
@@ -159,10 +175,14 @@ function collectRsFiles(dir, acc = []) {
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const args = process.argv.slice(2);
-  const wasmIdx = args.indexOf("--wasm");
-  const srcIdx = args.indexOf("--src");
-  const wasmPath = wasmIdx >= 0 ? args[wasmIdx + 1] : "contracts/target/wasm32v1-none/release/quay_protect.wasm";
-  const srcDir = srcIdx >= 0 ? args[srcIdx + 1] : "contracts/quay-protect/src";
+  const value = (flag, fallback) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : fallback);
+  const contract = value("--contract", "quay-protect");
+  if (!Object.hasOwn(SURFACES, contract)) {
+    console.error(`[check-contract-surface] unknown contract "${contract}"`);
+    process.exit(1);
+  }
+  const wasmPath = value("--wasm", `contracts/target/wasm32v1-none/release/${contract.replaceAll("-", "_")}.wasm`);
+  const srcDir = value("--src", `contracts/${contract}/src`);
 
   const raw = execFileSync(
     "stellar",
@@ -172,10 +192,10 @@ if (isMain) {
   const spec = JSON.parse(raw);
   const files = collectRsFiles(srcDir);
 
-  const findings = [...checkInterface(spec), ...checkSource(files)];
+  const findings = [...checkInterface(spec, SURFACES[contract]), ...checkSource(files)];
   if (findings.length > 0) {
     for (const f of findings) console.error(`[check-contract-surface] ${f}`);
     process.exit(1);
   }
-  console.log("[check-contract-surface] clean — interface and source match allowed surface.");
+  console.log(`[check-contract-surface] clean — ${contract} interface and source match allowed surface.`);
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   NETWORKS,
+  V2_NETWORKS,
   configMismatches,
   deployArgs,
   lastTxHash,
@@ -15,7 +16,10 @@ describe("deploy-protect", () => {
     expect(parseArgs(["--network", "testnet", "--source", "quay-deployer"])).toEqual({
       network: "testnet",
       source: "quay-deployer",
+      contract: "quay-protect",
     });
+    expect(parseArgs(["--network", "testnet", "--source", "x", "--wasm", "a.wasm"]).wasm).toBe("a.wasm");
+    expect(() => parseArgs(["--network", "testnet", "--source", "x", "--contract", "other"])).toThrow(/--contract/);
     expect(() => parseArgs(["--network", "testnet", "--source", `S${"A".repeat(55)}`])).toThrow(/identity name/);
     expect(() => parseArgs(["--network", "mainnet", "--source", "x"])).toThrow(/--network/);
   });
@@ -30,6 +34,16 @@ describe("deploy-protect", () => {
       "--min_release_secs", "60",
       "--max_release_secs", "1209600",
     ]);
+  });
+
+  it("passes v2 its settings as one struct, and compares the list of chains", () => {
+    const v2 = V2_NETWORKS.testnet.config;
+    const args = deployArgs({ wasm: "a.wasm", source: "x", network: "testnet", token: "CTOKEN", config: v2, contract: "quay-protect-v2" });
+    expect(args.at(-2)).toBe("--config");
+    const sent = JSON.parse(args.at(-1)!);
+    expect(sent).toEqual({ token: "CTOKEN", ...v2 });
+    expect(configMismatches(v2, "CTOKEN", sent)).toEqual([]);
+    expect(configMismatches(v2, "CTOKEN", { ...sent, domains: [26] })).toEqual(["domains"]);
   });
 
   it("names every setting that was read back differently", () => {
