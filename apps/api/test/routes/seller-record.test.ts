@@ -7,7 +7,8 @@ import {
 } from "../../src/routes/sellers";
 import { applyProtectEvent } from "@checkout/core";
 import { bootstrap, createDb } from "../../src/db/client";
-import { DrizzleProtectedOrderRepository } from "../../src/repos/index";
+import { DrizzleProtectedOrderRepository, DrizzleSellerRepository } from "../../src/repos/index";
+import { SellerSettingsRepository } from "../../src/repos/seller-settings";
 import { createSellerRecordStore } from "../../src/services/seller-record-store";
 
 const SELLER = Keypair.random().publicKey();
@@ -27,13 +28,14 @@ const store: SellerRecordStore = {
   },
   async countMatched(seller) {
     const paid = seller === SELLER ? entries.length : 0;
-    return { paid, accepted: 0, refunded: 0, reclaimed: 0, released: 0 };
+    return { paid, accepted: 0, refunded: 0, reclaimed: 0, released: 0, confirmedByBuyer: 0 };
   },
   async seenRange() {
-    return { first: null, last: null };
+    return { first: null, last: "2026-12-01T09:41:07.000Z" };
   },
 };
-const app = sellerRoutes({ store, network: "testnet", contractId: "C1", enabled: true });
+const open = async () => true;
+const app = sellerRoutes({ store, showsTransactions: open, network: "testnet", contractId: "C1", enabled: true });
 
 describe("seller record", () => {
   it("returns counts, the method text and only public fields", async () => {
@@ -66,8 +68,35 @@ describe("seller record", () => {
   });
 
   it("is absent when the flag is off", async () => {
-    const off = sellerRoutes({ store, network: "testnet", contractId: "C1", enabled: false });
+    const off = sellerRoutes({
+      store,
+      showsTransactions: open,
+      network: "testnet",
+      contractId: "C1",
+      enabled: false,
+    });
     expect((await off.request(`/${SELLER}/record`)).status).toBe(404);
+  });
+
+  it("gives counts only, and no exact times, until the seller lists their transactions", async () => {
+    const closed = sellerRoutes({
+      store,
+      showsTransactions: async () => false,
+      network: "testnet",
+      contractId: "C1",
+      enabled: true,
+    });
+    const text = await (await closed.request(`/${SELLER}/record`)).text();
+    const body = JSON.parse(text);
+    expect(body.counts.paid).toBe(5);
+    expect(body.transactionsPublic).toBe(false);
+    expect(body.recent.paid).toEqual([]);
+    expect(body.lastSeenAt).toBe("2026-12-01T00:00:00.000Z");
+    expect(text).not.toMatch(/tx5|o5/);
+
+    const page = await closed.request(`/${SELLER}/record/paid`);
+    expect(page.status).toBe(403);
+    expect(await page.json()).toEqual({ error: "transactions_private" });
   });
 });
 
@@ -77,7 +106,18 @@ describe("seller record from stored events (issues 687, 688)", () => {
     await bootstrap(client);
     const orders = new DrizzleProtectedOrderRepository(db);
     const records = createSellerRecordStore(orders, "CPROTECT");
-    const real = sellerRoutes({ store: records, network: "testnet", contractId: "CPROTECT", enabled: true });
+    const settings = new SellerSettingsRepository(db);
+    const { id } = await new DrizzleSellerRepository(db).createIfAbsent(SELLER);
+    expect(await settings.getByWallet(SELLER)).toEqual({ showTransactions: false });
+    await settings.save(id, { showTransactions: false });
+    await settings.save(id, { showTransactions: true });
+    const real = sellerRoutes({
+      store: records,
+      showsTransactions: async (wallet) => (await settings.getByWallet(wallet)).showTransactions,
+      network: "testnet",
+      contractId: "CPROTECT",
+      enabled: true,
+    });
     const read = async () => (await real.request(`/${SELLER}/record`)).json() as Promise<any>;
     const paid = (orderId: string, id: string) => ({
       id,

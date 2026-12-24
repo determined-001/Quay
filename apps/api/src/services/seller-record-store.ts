@@ -47,6 +47,7 @@ export function createSellerRecordStore(
         refunded: r.refunded.count,
         reclaimed: r.reclaimed.count,
         released: r.released.count,
+        confirmedByBuyer: r.confirmedByBuyer.count,
       };
     },
 

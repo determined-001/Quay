@@ -14,6 +14,8 @@ import { authRoutes } from "./routes/auth";
 import { wellKnownRoutes } from "./routes/well-known";
 import { kycRoutes } from "./routes/kyc";
 import { profileRoutes } from "./routes/profile";
+import { sellerSettingsRoutes } from "./routes/seller-settings";
+import { SellerSettingsRepository } from "./repos/seller-settings";
 import { privacyRoutes, privacyExportRateLimit } from "./routes/privacy";
 import { anchorAuthRoutes } from "./routes/anchor-auth";
 import { anchorCallbacksRoutes } from "./routes/anchor-callbacks";
@@ -207,6 +209,7 @@ async function main(): Promise<void> {
   app.use("/r/*", cors({ origin: "*", allowMethods: ["GET", "OPTIONS"] }));
   app.route("/r", publicRoutes(container));
 
+  const sellerSettings = new SellerSettingsRepository(container.db);
   // Public seller record (4.81), with its own per-IP bucket (4.90) so reading
   // records can never use up the sign-in and link-creation budget.
   if (container.sellerRecords && env.protectContractId) {
@@ -223,6 +226,7 @@ async function main(): Promise<void> {
       "/sellers",
       sellerRoutes({
         store: container.sellerRecords,
+        showsTransactions: async (wallet) => (await sellerSettings.getByWallet(wallet)).showTransactions,
         network: container.config.network,
         contractId: env.protectContractId,
         enabled: env.protectedPaymentsEnabled,
@@ -271,6 +275,7 @@ async function main(): Promise<void> {
   // router's auth + store guards.
   app.route("/seller/profile/export", privacyRoutes(container, privacyExportLimit));
   app.route("/seller/profile", profileRoutes(container));
+  app.route("/seller/settings", sellerSettingsRoutes(container, sellerSettings));
   app.route("/seller/anchor-auth", anchorAuthRoutes(container, anchorAuthLimit));
   app.use("/anchor-callbacks/*", anchorCallbackLimit);
   app.route("/anchor-callbacks", anchorCallbacksRoutes(container));

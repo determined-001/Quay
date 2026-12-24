@@ -3,7 +3,9 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { SELLER_RECORD_CACHE_CONTROL } from "../services/seller-record-cache";
 
-// The public seller record (4.81). Only on-chain facts leave this route.
+// The public seller record (4.81). Only on-chain facts leave this route, and only the counts
+// unless the seller chose to list their transactions. The ledger stays public either way: this
+// decides what Quay itself hands out.
 
 export const RECORD_KINDS = ["paid", "accepted", "refunded", "reclaimed", "released"] as const;
 export type RecordKind = (typeof RECORD_KINDS)[number];
@@ -23,7 +25,8 @@ export interface SellerRecordStore {
     kind: RecordKind,
     page: { before?: string; limit: number },
   ): Promise<RecordEntry[]>;
-  countMatched(seller: string): Promise<Record<RecordKind, number>>;
+  /** `confirmedByBuyer` is the part of `released` where the buyer said the order arrived. */
+  countMatched(seller: string): Promise<Record<RecordKind | "confirmedByBuyer", number>>;
   seenRange(seller: string): Promise<{ first: string | null; last: string | null }>;
 }
 
@@ -33,11 +36,13 @@ export const RECORD_METHOD =
 
 export function sellerRoutes(options: {
   store: SellerRecordStore;
+  /** Whether this seller chose to list their transactions. */
+  showsTransactions(seller: string): Promise<boolean>;
   network: string;
   contractId: string;
   enabled: boolean;
 }): Hono {
-  const { store, network, contractId, enabled } = options;
+  const { store, showsTransactions, network, contractId, enabled } = options;
   const app = new Hono();
   app.use("*", cors({ origin: "*", allowMethods: ["GET"] }));
   app.use("*", async (ctx, next) => {
@@ -51,24 +56,28 @@ export function sellerRoutes(options: {
     if (!StrKey.isValidEd25519PublicKey(seller)) {
       return ctx.json({ error: "invalid_address" }, 400);
     }
+    const transactionsPublic = await showsTransactions(seller);
     const [counts, seen, recent] = await Promise.all([
       store.countMatched(seller),
       store.seenRange(seller),
       Promise.all(
         RECORD_KINDS.map(async (kind) => [
           kind,
-          (await store.matchedEvents(seller, kind, { limit: 10 })).map(publicEntry),
+          transactionsPublic ? (await store.matchedEvents(seller, kind, { limit: 10 })).map(publicEntry) : [],
         ]),
       ),
     ]);
+    // An exact time is enough to find the transaction on the ledger.
+    const seenAt = (iso: string | null) => (iso && !transactionsPublic ? `${iso.slice(0, 10)}T00:00:00.000Z` : iso);
     return ctx.json({
       seller,
       network,
       contractId,
       audited: false,
       counts,
-      firstSeenAt: seen.first,
-      lastSeenAt: seen.last,
+      firstSeenAt: seenAt(seen.first),
+      lastSeenAt: seenAt(seen.last),
+      transactionsPublic,
       recent: Object.fromEntries(recent),
       method: RECORD_METHOD,
     });
@@ -81,6 +90,7 @@ export function sellerRoutes(options: {
       return ctx.json({ error: "invalid_address" }, 400);
     }
     if (!RECORD_KINDS.includes(kind)) return ctx.json({ error: "not_found" }, 404);
+    if (!(await showsTransactions(seller))) return ctx.json({ error: "transactions_private" }, 403);
     const limit = Number(ctx.req.query("limit") ?? 50);
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
       return ctx.json({ error: "invalid_limit" }, 400);
