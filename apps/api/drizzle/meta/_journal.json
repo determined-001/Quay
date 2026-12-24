@@ -120,6 +120,13 @@
       "when": 1798051423424,
       "tag": "0016_open_yellowjacket",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1798141436794,
+      "tag": "0017_foamy_brood",
+      "breakpoints": true
     }
   ]
 }

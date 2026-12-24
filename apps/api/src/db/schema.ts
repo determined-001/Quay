@@ -23,6 +23,14 @@ export const sellers = sqliteTable("sellers", {
   createdAt: integer("created_at").notNull(),
 });
 
+/** A seller's own choices. No row means every default. */
+export const sellerSettings = sqliteTable("seller_settings", {
+  sellerId: text("seller_id").primaryKey(),
+  /** Whether the public seller page lists each transaction, or only the counts. */
+  showTransactions: integer("show_transactions", { mode: "boolean" }).notNull().default(false),
+  updatedAt: integer("updated_at").notNull(),
+});
+
 export const links = sqliteTable("links", {
   id: text("id").primaryKey(),
   reference: text("reference").notNull().unique(),

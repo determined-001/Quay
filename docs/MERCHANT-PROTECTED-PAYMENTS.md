@@ -29,7 +29,8 @@ reclaim. You will get a warning before the deadline.
 
 ## Your seller record
 
-It counts only on-chain facts about orders paid through your own links. See
+It counts only on-chain facts about orders paid through your own links. Buyers see totals. You can
+choose to list each transaction in Settings, under "Your public record". See
 [how each number is counted](SELLER-RECORD.md).
 
 ## Fees

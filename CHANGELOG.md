@@ -110,6 +110,11 @@ docs:check-env-docs` keeps it in step with the code.
   Protected view. On testnet the create form also offers windows of 1 and 10
   minutes. A protected link no longer shows the plain QR code, which would have
   paid the seller directly.
+- **The public seller record shows totals only by default.** Transactions are listed
+  only if the seller turns that on in Settings; until then the API leaves them out
+  too (`403 transactions_private` on `/sellers/:address/record/:kind`). Orders the
+  buyer confirmed are now counted apart from orders collected when the time ran out
+  (`counts.confirmedByBuyer`). New: `GET` and `PUT /seller/settings`.
 - **The embedded checkout reports protected payments.** `quay:paid` now fires when
   the contract holds the money and carries `protection` (order id, state and accept
   deadline). Held is not settled: accept the order before the deadline.

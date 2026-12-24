@@ -231,3 +231,10 @@
 @media (prefers-reduced-motion: reduce) {
   .chart__bar, .setup__bar span { transition: none; }
 }
+
+/* ---------- Public record (Settings) ---------- */
+.card .protect-option__toggle { margin-top: 14px; }
+.record-badge { margin-top: 14px; }
+.record-badge summary { cursor: pointer; font-size: 14px; color: var(--muted); transition: color 0.2s var(--ease); }
+.record-badge summary:hover { color: var(--text); }
+.record-badge pre { margin-top: 10px; }

@@ -9,7 +9,7 @@ const SECTIONS: readonly { kind: SellerRecordKind; title: string }[] = [
   { kind: "accepted", title: "Accepted" },
   { kind: "refunded", title: "Refunded" },
   { kind: "reclaimed", title: "Reclaimed by buyers" },
-  { kind: "released", title: "Released" },
+  { kind: "released", title: "Paid out to the seller" },
 ];
 
 export function CopyText({ text, label }: { text: string; label: string }) {
@@ -24,22 +24,6 @@ export function CopyText({ text, label }: { text: string; label: string }) {
     >
       {copied ? "Copied" : label}
     </button>
-  );
-}
-
-/** The snippet a seller pastes into their own site. The badge always links to the full record. */
-export function BadgeSnippet({ address }: { address: string }) {
-  const [origin, setOrigin] = useState("");
-  useEffect(() => setOrigin(window.location.origin), []);
-  const page = `${origin}/s/${address}`;
-  const snippet = `<a href="${page}"><img src="${page}/badge.svg" alt="Quay seller record" height="28"></a>`;
-
-  return (
-    <section className="seller-record__section">
-      <p className="seller-record__title">Show this on your site</p>
-      <pre className="seller-record__snippet">{snippet}</pre>
-      <CopyText text={snippet} label="Copy snippet" />
-    </section>
   );
 }
 

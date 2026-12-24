@@ -1,6 +1,6 @@
 # Seller record: what each number counts
 
-> **Planned.** The seller record is not live yet; protected payments are switched off.
+> Shown only where protected payments are switched on, which today means Stellar testnet.
 
 The record is a list of on-chain facts with sources. It is not a rating, a score or a proof of
 honest trading.
@@ -15,7 +15,20 @@ One order counts at most once in each number.
 | Accepted | an `accepted` event |
 | Refunded | at least one `refunded` event, full or partial |
 | Reclaimed | a `reclaimed` event: the seller did not accept in time |
-| Released | a `confirmed` or `released` event (one count, both pay the seller) |
+| Confirmed by buyers | a `confirmed` event: the buyer said the order arrived |
+| Collected on timeout | a `released` event: the buyer said nothing and the release window ended |
+
+The last two both pay the seller, but they are not the same evidence, so the page never adds them
+together. In the API, `released` is the two combined and `confirmedByBuyer` is the first.
+
+## Totals first, transactions only if the seller agrees
+
+By default the page and the API give totals only: no transaction links, no order ids, and first and
+last dates without a time, because an exact time is enough to find a transaction. A seller can choose
+to list each transaction from Settings, and can undo it.
+
+This decides what Quay publishes. It does not hide anything on Stellar: protected orders are public
+contract events that name the seller, and anyone can read them there.
 
 ## What is counted and what is not
 
@@ -28,8 +41,8 @@ anything before the contract's deployment. There is one contract ID per network.
 
 ## What a count cannot prove
 
-A seller can pay their own links from another wallet and inflate "paid" or "released". A reclaim
-says the seller did not accept in time, not why.
+A seller can pay their own links from another wallet and inflate "paid" or "confirmed by buyers". A
+reclaim says the seller did not accept in time, not why. A timeout does not say the order arrived.
 
 ## Time range
 
@@ -40,7 +53,7 @@ testnet history.
 
 A raw query also returns direct-on-contract orders, which the record leaves out.
 
-1. Follow the transaction link next to a number on the record.
+1. If the seller lists their transactions, follow the link next to a number on the record.
 2. For recent events, ask an RPC with the Stellar CLI. Topics are `(name, seller, order_id)`, each
    passed as base64 XDR:
 

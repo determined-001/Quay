@@ -435,6 +435,7 @@ const validSellerRecord = {
   accepted: { count: 0, sources: [] },
   released: { count: 0, sources: [] },
   refunded: { count: 0, sources: [] },
+  confirmedByBuyer: { count: 0, sources: [] },
   refundedInFull: { count: 0, sources: [] },
   reclaimed: { count: 0, sources: [] },
   open: 5,

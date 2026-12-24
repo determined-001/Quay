@@ -5,7 +5,9 @@ import { useState } from "react";
 import ErasePanel from "../ErasePanel";
 import { useSellerSession } from "../SessionGate";
 import ThemeToggle from "../ThemeToggle";
+import { PROTECTED_PAYMENTS_ENABLED } from "./config";
 import { CheckIcon, CodeIcon, CopyIcon } from "./icons";
+import PublicRecordCard from "./PublicRecordCard";
 import type { View } from "./Shell";
 
 export default function SettingsView({ onNavigate }: { onNavigate: (v: View) => void }) {
@@ -56,6 +58,8 @@ export default function SettingsView({ onNavigate }: { onNavigate: (v: View) => 
           </button>
         )}
       </section>
+
+      {session && PROTECTED_PAYMENTS_ENABLED && <PublicRecordCard address={session.address} />}
 
       <section className="card appearance" aria-labelledby="look-h">
         <div>

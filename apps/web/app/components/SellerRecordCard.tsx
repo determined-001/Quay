@@ -3,19 +3,45 @@ import type { PublicSellerRecord, SellerRecordKind } from "../../lib/api";
 
 export interface SellerRecordCardProps {
   address: string;
-  record: Pick<PublicSellerRecord, "counts" | "firstSeenAt">;
+  record: Pick<PublicSellerRecord, "counts" | "firstSeenAt" | "transactionsPublic">;
   compact?: boolean;
   /** Off where the page already prints the note in full. */
   note?: boolean;
 }
 
-/** Each row reads as one sentence: the words around the count. */
-const ROWS: readonly { kind: SellerRecordKind; words: (n: number) => [string, string] }[] = [
-  { kind: "paid", words: (n) => ["Paid ", n === 1 ? " time" : " times"] },
-  { kind: "accepted", words: () => ["Accepted ", ""] },
-  { kind: "refunded", words: () => ["Refunded ", ""] },
-  { kind: "reclaimed", words: (n) => [`Reclaimed by ${n === 1 ? "buyer" : "buyers"} `, ""] },
-  { kind: "released", words: () => ["Released ", ""] },
+type Counts = PublicSellerRecord["counts"];
+
+/**
+ * Each row reads as one sentence: the words around the count. Money the seller received is split
+ * in two, because a buyer saying "it arrived" and a timer running out are different facts.
+ */
+const ROWS: readonly {
+  id: string;
+  kind: SellerRecordKind;
+  count: (c: Counts) => number;
+  words: (n: number) => [string, string];
+}[] = [
+  { id: "paid", kind: "paid", count: (c) => c.paid, words: (n) => ["Paid ", n === 1 ? " time" : " times"] },
+  { id: "accepted", kind: "accepted", count: (c) => c.accepted, words: () => ["Accepted ", ""] },
+  {
+    id: "confirmed",
+    kind: "released",
+    count: (c) => c.confirmedByBuyer,
+    words: (n) => [`Confirmed by ${n === 1 ? "buyer" : "buyers"} `, ""],
+  },
+  {
+    id: "timeout",
+    kind: "released",
+    count: (c) => c.released - c.confirmedByBuyer,
+    words: () => ["Collected on timeout ", ""],
+  },
+  { id: "refunded", kind: "refunded", count: (c) => c.refunded, words: () => ["Refunded ", ""] },
+  {
+    id: "reclaimed",
+    kind: "reclaimed",
+    count: (c) => c.reclaimed,
+    words: (n) => [`Reclaimed by ${n === 1 ? "buyer" : "buyers"} `, ""],
+  },
 ];
 
 function sinceDate(value: string | null): string | null {
@@ -37,11 +63,24 @@ export function SellerRecordCard({ address, record, compact = false, note = true
     >
       <p className="seller-record__title">This seller&apos;s record with protected payments</p>
       <ul>
-        {ROWS.map(({ kind, words }) => {
-          const count = record.counts[kind];
+        {ROWS.map(({ id, kind, count: countOf, words }) => {
+          const count = countOf(record.counts);
           const [before, after] = words(count);
+          if (!record.transactionsPublic) {
+            return (
+              <li key={id}>
+                <p className="receipt-row">
+                  <span>
+                    {before}
+                    <span className="mono">{count}</span>
+                    {after}
+                  </span>
+                </p>
+              </li>
+            );
+          }
           return (
-            <li key={kind}>
+            <li key={id}>
               <Link
                 href={`${page}?show=${kind}`}
                 className="receipt-row explorer-link"

@@ -76,7 +76,7 @@ export interface ProtectedCheckoutProps {
   /** False once the link has expired or been cancelled. An order already paid carries on. */
   payable: boolean;
   embed?: boolean;
-  record?: Pick<PublicSellerRecord, "counts" | "firstSeenAt"> | null;
+  record?: Pick<PublicSellerRecord, "counts" | "firstSeenAt" | "transactionsPublic"> | null;
   notice?: ReactNode;
   onClose?: () => void;
 }
