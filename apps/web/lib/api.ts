@@ -531,7 +531,8 @@ export class CheckoutError extends Error {
   constructor(
     readonly code: ApiErrorCode,
     readonly status: number,
-    detail: string,
+    /** The API's own words, or its error name when it sent no message. */
+    readonly detail: string,
     /** Set when `code === "kyc_required"` and the API named specific missing fields. */
     readonly missingFields?: string[],
     /** Everything else in the error body — e.g. `reason`, `trustlineUri`. */
@@ -691,7 +692,9 @@ async function http<T>(path: string, init?: RequestInit & { idempotencyKey?: str
       ...init,
       headers,
       cache: "no-store",
-      credentials: "include", // send the httpOnly session cookie cross-origin
+      // Sends the httpOnly session cookie cross-origin. The public seller record answers any
+      // origin (`*`), which browsers refuse to combine with credentials, so it opts out.
+      credentials: init?.credentials ?? "include",
     });
   } catch {
     throw new CheckoutError("unreachable", 0, "Network request failed");
@@ -848,6 +851,20 @@ export interface PublicSellerRecord {
 }
 
 export const api = {
+  prepareProtectedPay: (id: string, buyer: string) =>
+    http<ProtectedPrepared>(`/links/${id}/protected/pay`, { method: "POST", body: JSON.stringify({ buyer }) }),
+  prepareReclaim: (id: string, orderId: string, source: string) =>
+    http<ProtectedPrepared>(`/links/${id}/protected/reclaim`, {
+      method: "POST",
+      body: JSON.stringify({ orderId, source }),
+    }),
+  prepareConfirm: (id: string, orderId: string, buyer: string) =>
+    http<ProtectedPrepared>(`/links/${id}/protected/confirm`, {
+      method: "POST",
+      body: JSON.stringify({ orderId, buyer }),
+    }),
+  prepareRelease: (id: string, orderId: string) =>
+    http<ProtectedPrepared>(`/links/${id}/protected/release`, { method: "POST", body: JSON.stringify({ orderId }) }),
   prepareAccept: (id: string, orderId: string) =>
     http<ProtectedPrepared>(`/links/${id}/protected/accept`, { method: "POST", body: JSON.stringify({ orderId }) }),
   prepareProtectedRefund: (id: string, orderId: string, amount: string) =>
@@ -860,11 +877,12 @@ export const api = {
   getProtectConfig: () => http<ProtectConfig>("/protected/config"),
 
   getSellerRecord: (address: string) =>
-    http<PublicSellerRecord>(`/sellers/${encodeURIComponent(address)}/record`),
+    http<PublicSellerRecord>(`/sellers/${encodeURIComponent(address)}/record`, { credentials: "omit" }),
 
   getSellerRecordPage: (address: string, kind: SellerRecordKind, before?: string) =>
     http<{ events: SellerRecordEntry[]; nextBefore: string | null }>(
       `/sellers/${encodeURIComponent(address)}/record/${kind}?limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`,
+      { credentials: "omit" },
     ),
 
   createLink: (input: CreateLinkInput, idempotencyKey?: string) =>
