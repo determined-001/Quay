@@ -238,3 +238,8 @@
 .record-badge summary { cursor: pointer; font-size: 14px; color: var(--muted); transition: color 0.2s var(--ease); }
 .record-badge summary:hover { color: var(--text); }
 .record-badge pre { margin-top: 10px; }
+
+/* ---------- Email alerts (Settings) ---------- */
+.alerts-to { margin: 14px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.alerts-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 14px; }
+.alerts-form .field { flex: 1 1 220px; max-width: 340px; margin: 0; }
