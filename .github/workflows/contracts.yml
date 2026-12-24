@@ -21,7 +21,7 @@ env:
 
 jobs:
   contracts:
-    name: quay-protect (fmt, clippy, test, wasm)
+    name: quay-protect, quay-protect-v2 (fmt, clippy, test, wasm)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -84,30 +84,38 @@ jobs:
 
       - name: Check the contract surface
         working-directory: .
-        run: node scripts/check-contract-surface.mjs
+        run: |
+          node scripts/check-contract-surface.mjs
+          node scripts/check-contract-surface.mjs --contract quay-protect-v2
 
       - name: Record wasm size and SHA-256 hash
         run: |
-          WASM="target/wasm32v1-none/release/quay_protect.wasm"
-          SIZE=$(wc -c < "$WASM")
-          HASH=$(stellar contract info hash --wasm "$WASM")
-          {
-            echo "### quay-protect wasm"
-            echo ""
-            echo "- Path: \`contracts/$WASM\`"
-            echo "- Size: \`$SIZE\` bytes"
-            echo "- SHA-256: \`$HASH\`"
-          } >> "$GITHUB_STEP_SUMMARY"
+          for NAME in quay_protect quay_protect_v2; do
+            WASM="target/wasm32v1-none/release/$NAME.wasm"
+            SIZE=$(wc -c < "$WASM")
+            HASH=$(stellar contract info hash --wasm "$WASM")
+            {
+              echo "### $NAME wasm"
+              echo ""
+              echo "- Path: \`contracts/$WASM\`"
+              echo "- Size: \`$SIZE\` bytes"
+              echo "- SHA-256: \`$HASH\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Upload wasm artifact
         uses: actions/upload-artifact@v7
         with:
           name: quay-protect-wasm
-          path: contracts/target/wasm32v1-none/release/quay_protect.wasm
+          path: |
+            contracts/target/wasm32v1-none/release/quay_protect.wasm
+            contracts/target/wasm32v1-none/release/quay_protect_v2.wasm
           retention-days: 30
 
       # Last, so a size failure never hides a test or surface failure.
-      # 14336 = the merged contract (12798 bytes) + 10%, rounded up to a KiB.
+      # Measured size + 10%, rounded up to a KiB: 12798 bytes for v1, 26446 for v2.
       - name: Check wasm size budget
         working-directory: .
-        run: node scripts/check-contract-size.mjs --wasm contracts/target/wasm32v1-none/release/quay_protect.wasm --budget 14336
+        run: |
+          node scripts/check-contract-size.mjs --wasm contracts/target/wasm32v1-none/release/quay_protect.wasm --budget 14336
+          node scripts/check-contract-size.mjs --wasm contracts/target/wasm32v1-none/release/quay_protect_v2.wasm --budget 29696

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ALLOWED_FUNCTIONS,
+  ALLOWED_FUNCTIONS_V2,
   checkInterface,
   checkSource,
 } from "./check-contract-surface.mjs";
@@ -15,6 +16,13 @@ describe("check-contract-surface", () => {
   it("fails when an unexpected function such as upgrade is added", () => {
     const findings = checkInterface([...VALID_SPEC, { type: "function", name: "upgrade", inputs: [] }]);
     expect(findings.some((f) => f.includes('"upgrade"'))).toBe(true);
+  });
+
+  it("holds each contract to its own interface", () => {
+    const v2 = ALLOWED_FUNCTIONS_V2.map((name) => ({ function_v0: { name } }));
+    expect(checkInterface(v2, ALLOWED_FUNCTIONS_V2)).toEqual([]);
+    expect(checkInterface(v2).length).toBeGreaterThan(0);
+    expect(checkInterface([...v2, { function_v0: { name: "sweep" } }], ALLOWED_FUNCTIONS_V2)).toHaveLength(1);
   });
 
   it("fails when a required function such as reclaim is missing", () => {
