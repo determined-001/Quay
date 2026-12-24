@@ -216,6 +216,7 @@ export const sellerRecordSchema = z
     paid: sellerRecordCountSchema,
     accepted: sellerRecordCountSchema,
     released: sellerRecordCountSchema,
+    confirmedByBuyer: sellerRecordCountSchema,
     refunded: sellerRecordCountSchema,
     refundedInFull: sellerRecordCountSchema,
     reclaimed: sellerRecordCountSchema,

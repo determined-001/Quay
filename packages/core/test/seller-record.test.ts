@@ -99,6 +99,8 @@ describe("buildSellerRecord", () => {
     expect(rec.refunded.count).toBe(2);
     expect(rec.refunded.sources).toHaveLength(3); // o3 has 2 partial refunds + o4 has 1
     expect(rec.refundedInFull.count).toBe(1);
+    // o1 was confirmed by its buyer; o2 and o3 were released by the window.
+    expect(rec.confirmedByBuyer.sources.map((s) => s.orderId)).toEqual(["o1"]);
     expect(rec.reclaimed.count).toBe(1);
     expect(rec.open).toBe(0);
     expect(rec.firstAt).toBe(100);

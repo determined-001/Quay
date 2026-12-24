@@ -39,6 +39,8 @@ export interface SellerRecord {
   paid: SellerRecordCount;
   accepted: SellerRecordCount;
   released: SellerRecordCount;
+  /** The part of `released` where the buyer confirmed, rather than the window running out. */
+  confirmedByBuyer: SellerRecordCount;
   refunded: SellerRecordCount;
   refundedInFull: SellerRecordCount;
   reclaimed: SellerRecordCount;
@@ -157,6 +159,9 @@ export function buildSellerRecord(
   const releasedOrders = new Set<string>();
   const releasedSources: SellerRecordSource[] = [];
 
+  const confirmedOrders = new Set<string>();
+  const confirmedSources: SellerRecordSource[] = [];
+
   const reclaimedOrders = new Set<string>();
   const reclaimedSources: SellerRecordSource[] = [];
 
@@ -195,6 +200,10 @@ export function buildSellerRecord(
         if (order.state === "released") {
           releasedOrders.add(ev.orderId);
           releasedSources.push(source);
+          if (ev.type === "confirmed") {
+            confirmedOrders.add(ev.orderId);
+            confirmedSources.push(source);
+          }
         }
         break;
       case "reclaimed":
@@ -221,6 +230,7 @@ export function buildSellerRecord(
     paid: { count: paidCount, sources: paidSources },
     accepted: { count: acceptedOrders.size, sources: acceptedSources },
     released: { count: releasedCount, sources: releasedSources },
+    confirmedByBuyer: { count: confirmedOrders.size, sources: confirmedSources },
     refunded: { count: refundedOrders.size, sources: refundedSources },
     refundedInFull: { count: refundedInFullCount, sources: refundedInFullSources },
     reclaimed: { count: reclaimedCount, sources: reclaimedSources },
