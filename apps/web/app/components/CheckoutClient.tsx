@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { api, serverNow, type LinkWithRequest, type PaymentLink } from "../../lib/api";
 import { protectedPaymentsEnabled } from "../../lib/protected-payments";
+import { ProtectedMobilePay } from "./ProtectedMobilePay";
 import { ProtectionExplainer, type ProtectionExplainerData } from "./ProtectionExplainer";
 import WakingNotice from "./WakingNotice";
 
@@ -517,6 +518,33 @@ export default function CheckoutClient({
       >
         Open in wallet
       </a>
+
+      {protectedPaymentsEnabled() &&
+        Boolean((link as unknown as { protection?: unknown }).protection) && (
+          <div style={{ marginTop: 12 }}>
+            <ProtectedMobilePay
+              prepare={async (buyerAddress) => {
+                const base = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8787").replace(/\/$/, "");
+                const res = await fetch(`${base}/links/${encodeURIComponent(link.id)}/protected/pay`, {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ buyer: buyerAddress }),
+                });
+                if (!res.ok) {
+                  const body = (await res.json().catch(() => ({}))) as { error?: string };
+                  throw new Error(body.error ?? `Could not prepare payment (HTTP ${res.status}).`);
+                }
+                const data = (await res.json()) as {
+                  xdr: string;
+                  networkPassphrase: string;
+                  expiresAt: number;
+                };
+                const uri = `web+stellar:tx?xdr=${encodeURIComponent(data.xdr)}&network_passphrase=${encodeURIComponent(data.networkPassphrase)}`;
+                return { uri, xdr: data.xdr, expiresAtMs: data.expiresAt };
+              }}
+            />
+          </div>
+        )}
 
       {request.memo && (
         <div className="memo-note">
