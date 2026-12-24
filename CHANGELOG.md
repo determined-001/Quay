@@ -102,6 +102,14 @@ docs:check-env-docs` keeps it in step with the code.
 
 ### Added
 
+- **Protected payments, end to end in the browser** (off unless
+  `PROTECTED_PAYMENTS_ENABLED` and `NEXT_PUBLIC_PROTECTED_PAYMENTS_ENABLED` are
+  on). A buyer pays a protected link from their wallet, follows the order on the
+  same page, takes the money back if the seller does not accept in time, or
+  confirms delivery. A seller accepts, refunds and collects from the dashboard's
+  Protected view. On testnet the create form also offers windows of 1 and 10
+  minutes. A protected link no longer shows the plain QR code, which would have
+  paid the seller directly.
 - The Stellar package now detects protected-payment event cursors older than
   the RPC retention window, records the missing ledger range, and can replay
   archived contract events with the beta `queryEvents` method. It never skips
