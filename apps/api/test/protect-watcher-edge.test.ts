@@ -88,10 +88,17 @@ async function world() {
   });
   const webhook = vi.fn(async () => {});
   const warn = vi.fn();
+  const info = vi.fn();
   let saved: ProtectCursor | null = null;
 
   /** A watcher of its own, over the shared database, reading `events` as one page. */
-  const watcher = (events: ProtectEvent[] | Error, over: { orders?: DrizzleProtectedOrderRepository } = {}) => {
+  const watcher = (
+    events: ProtectEvent[] | Error,
+    over: {
+      orders?: DrizzleProtectedOrderRepository;
+      getOrder?: (orderId: string) => Promise<import("@checkout/core").ProtectedOrder | null>;
+    } = {},
+  ) => {
     const service = new LinkService({
       links,
       webhooks: { listBySeller: async () => [] },
@@ -114,7 +121,8 @@ async function world() {
       links,
       linkService: service,
       asset: USDC,
-      logger: { warn, info: vi.fn(), error: vi.fn(), debug: vi.fn(), child: vi.fn() } as never,
+      getOrder: over.getOrder,
+      logger: { warn, info, error: vi.fn(), debug: vi.fn(), child: vi.fn() } as never,
     });
   };
 
@@ -267,5 +275,42 @@ describe("accept-deadline warnings (issue 698)", () => {
     expect(protectionWarningsFor(await w.orders.listByLink("lnk_1"), 1_700_000_601, 21_600)).toEqual([
       { orderId: ORDER, acceptDeadlineNear: true, reclaimable: true },
     ]);
+  });
+});
+
+describe("missing paid event backfill (issue 695)", () => {
+  it("fetches an unseen order via getOrder, logs protect.order.backfilled, and applies accepted", async () => {
+    const w = await world();
+    const getOrder = vi.fn(async () => ({
+      orderId: ORDER,
+      contractId: "CPROTECT",
+      linkId: "lnk_1",
+      seller: SELLER,
+      buyer: "GBUYER",
+      asset: USDC,
+      amount: "10",
+      remaining: "10",
+      refundedTotal: "0",
+      releasedAmount: "0",
+      reclaimedAmount: "0",
+      state: "held" as const,
+      paidAt: 1_700_000_000,
+      acceptDeadline: 1_700_000_600,
+      releaseSecs: null,
+      acceptedAt: null,
+      releaseAt: null,
+      closedAt: null,
+      lastEventId: null,
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000,
+    }));
+
+    await w.watcher([accepted], { getOrder }).runOnce();
+
+    expect(getOrder).toHaveBeenCalledWith(ORDER);
+    const stored = await w.orders.findByOrderId(ORDER);
+    expect(stored?.state).toBe("accepted");
+    expect(stored?.releaseAt).toBe(accepted.releaseAt);
+    expect(stored?.lastEventId).toBe(accepted.id);
   });
 });

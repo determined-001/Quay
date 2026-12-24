@@ -26,6 +26,8 @@ export interface ProtectWatcherDeps {
   asset: AssetRef;
   /** Called when a new event is stored for a seller (the record cache, 4.82). */
   onNewEvent?: (seller: string, kind: ProtectEvent["kind"]) => void;
+  /** Reads an order directly from the contract when its `paid` event fell outside retention (4.89). */
+  getOrder?: (orderId: string) => Promise<ProtectedOrder | null>;
   /** Work done once per tick after the events are in, such as webhooks. */
   afterTick?: ReadonlyArray<() => Promise<void>>;
   logger?: Logger;
@@ -82,7 +84,14 @@ export class ProtectWatcher {
 
   private async ingest(event: ProtectEvent): Promise<void> {
     const { orders, asset, logger = NOOP_LOGGER } = this.deps;
-    const stored = await orders.findByOrderId(event.orderId);
+    let stored = await orders.findByOrderId(event.orderId);
+    if (!stored && event.kind !== "paid" && this.deps.getOrder) {
+      const backfilled = await this.deps.getOrder(event.orderId);
+      if (backfilled) {
+        logger.info({ eventId: event.id, orderId: event.orderId, state: backfilled.state }, "protect.order.backfilled");
+        stored = backfilled;
+      }
+    }
     const result = applyProtectEvent(stored, event, asset);
     if (result.kind === "rejected") {
       logger.warn({ eventId: event.id, orderId: event.orderId, reason: result.reason }, "protect.event.rejected");
