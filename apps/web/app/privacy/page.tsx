@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-export const NOTICE_VERSION = "2026.1";
+export const NOTICE_VERSION = "2026.2";
 
 export default function PrivacyPage() {
   const [loaded, setLoaded] = useState(false);
@@ -106,6 +106,16 @@ export default function PrivacyPage() {
               <td style={{ padding: 8 }}>Buyers, Host, DB</td>
               <td style={{ padding: 8 }}>Indefinite</td>
               <td style={{ padding: 8 }}>Account deletion</td>
+            </tr>
+            <tr style={{ borderBottom: "1px solid var(--border)" }}>
+              <td style={{ padding: 8 }}>Alert email address (only if you ask for email alerts)</td>
+              <td style={{ padding: 8 }}><code>seller_alerts</code></td>
+              <td style={{ padding: 8 }}>Yes (AES-256-GCM)</td>
+              <td style={{ padding: 8 }}>Alerts about your orders and payments</td>
+              <td style={{ padding: 8 }}>Consent</td>
+              <td style={{ padding: 8 }}>Email provider (Resend), Host, DB</td>
+              <td style={{ padding: 8 }}>Until you stop alerts or erase your data; inactivity sweep</td>
+              <td style={{ padding: 8 }}>Stop alerts in Settings; Erase my identity data</td>
             </tr>
             <tr style={{ borderBottom: "1px solid var(--border)" }}>
               <td style={{ padding: 8 }}>Payout fields (legacy)</td>
@@ -228,6 +238,12 @@ export default function PrivacyPage() {
               <td style={{ padding: 8 }}>KYC fields, payout fields, wallet address, SEP-10 token</td>
               <td style={{ padding: 8 }}>Contract; Legal obligation (AML/KYC)</td>
               <td style={{ padding: 8 }}>Anchor's NDPA compliance; HTTPS; SEP-10 JWT scope limited</td>
+            </tr>
+            <tr style={{ borderBottom: "1px solid var(--border)" }}>
+              <td style={{ padding: 8 }}>Email Provider (Resend, only where email alerts are on)</td>
+              <td style={{ padding: 8 }}>Your alert email address; link title, amount and deadline in each alert</td>
+              <td style={{ padding: 8 }}>Consent</td>
+              <td style={{ padding: 8 }}>Resend DPA; HTTPS; address confirmed by a code first</td>
             </tr>
             <tr style={{ borderBottom: "1px solid var(--border)" }}>
               <td style={{ padding: 8 }}>Hosting Provider (Render)</td>

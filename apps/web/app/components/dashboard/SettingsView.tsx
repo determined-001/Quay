@@ -7,6 +7,7 @@ import { useSellerSession } from "../SessionGate";
 import ThemeToggle from "../ThemeToggle";
 import { PROTECTED_PAYMENTS_ENABLED } from "./config";
 import { CheckIcon, CodeIcon, CopyIcon } from "./icons";
+import AlertsCard from "./AlertsCard";
 import PublicRecordCard from "./PublicRecordCard";
 import type { View } from "./Shell";
 
@@ -58,6 +59,8 @@ export default function SettingsView({ onNavigate }: { onNavigate: (v: View) => 
           </button>
         )}
       </section>
+
+      {session && <AlertsCard />}
 
       {session && PROTECTED_PAYMENTS_ENABLED && <PublicRecordCard address={session.address} />}
 

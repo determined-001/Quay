@@ -14,6 +14,7 @@ import { authRoutes } from "./routes/auth";
 import { wellKnownRoutes } from "./routes/well-known";
 import { kycRoutes } from "./routes/kyc";
 import { profileRoutes } from "./routes/profile";
+import { sellerAlertRoutes } from "./routes/seller-alerts";
 import { sellerSettingsRoutes } from "./routes/seller-settings";
 import { SellerSettingsRepository } from "./repos/seller-settings";
 import { privacyRoutes, privacyExportRateLimit } from "./routes/privacy";
@@ -276,6 +277,7 @@ async function main(): Promise<void> {
   app.route("/seller/profile/export", privacyRoutes(container, privacyExportLimit));
   app.route("/seller/profile", profileRoutes(container));
   app.route("/seller/settings", sellerSettingsRoutes(container, sellerSettings));
+  app.route("/seller/alerts", sellerAlertRoutes(container));
   app.route("/seller/anchor-auth", anchorAuthRoutes(container, anchorAuthLimit));
   app.use("/anchor-callbacks/*", anchorCallbackLimit);
   app.route("/anchor-callbacks", anchorCallbacksRoutes(container));

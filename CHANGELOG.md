@@ -53,6 +53,8 @@ operator or integrator can observe are repeated here.
 
 ### New or changed environment variables
 
+- `RESEND_API_KEY` and `ALERT_EMAIL_FROM` (both optional, set both or neither): email
+  alerts for sellers.
 - `OFFRAMP_INTEL_URL` (API), https only and unset by default. Required with
   `OFFRAMP_RATE_SOURCE=intel`.
 - `REFUNDS_ENABLED` (API) and `NEXT_PUBLIC_REFUNDS_ENABLED` (web), both default
@@ -120,6 +122,11 @@ docs:check-env-docs` keeps it in step with the code.
   transaction behind each step. Buyers reach it from the checkout. The page also
   tells a missing receipt from an API that is down, prints correctly from the dark
   theme, and shows dates in the reader's time zone.
+- **Email alerts for sellers**, off unless `RESEND_API_KEY` and `ALERT_EMAIL_FROM` are
+  set. A seller adds an address in Settings and confirms it with a code, then hears
+  about new protected orders, accept deadlines, refunds, reclaims and payments. New:
+  `/seller/alerts`, table `seller_alerts`. The privacy notice is now `2026.2`: it
+  names the email provider.
 - **The embedded checkout reports protected payments.** `quay:paid` now fires when
   the contract holds the money and carries `protection` (order id, state and accept
   deadline). Held is not settled: accept the order before the deadline.

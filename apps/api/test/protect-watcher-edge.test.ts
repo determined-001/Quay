@@ -246,11 +246,16 @@ describe("protected-order webhooks (issue 686)", () => {
     const w = await world();
     await w.watcher([paid, { ...paid, ...tx("0009"), orderId: "cd".repeat(32) }]).runOnce();
     const send = vi.fn().mockRejectedValueOnce(new Error("queue down")).mockResolvedValue(undefined);
-    const deps = { orders: w.orders, links: w.links, send };
+    const alert = vi.fn(async (..._change: unknown[]) => {});
+    const deps = { orders: w.orders, links: w.links, send, alert };
     await sendPendingOrderWebhooks(deps);
+    expect(alert).not.toHaveBeenCalled();
     await sendPendingOrderWebhooks(deps);
     await sendPendingOrderWebhooks(deps);
     expect(send).toHaveBeenCalledTimes(2);
+    // The email alert goes out once, with the order it is about.
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(alert.mock.calls[0]![2]).toMatchObject({ kind: "paid", amount: "10" });
   });
 });
 

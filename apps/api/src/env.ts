@@ -444,6 +444,10 @@ export const env = {
     parseProtectedPaymentsEnabled(process.env.PROTECTED_PAYMENTS_ENABLED),
   ),
   protectPollMs: num("PROTECT_POLL_MS", 6000),
+  // Email alerts for sellers, sent through Resend. Off unless both are set: the key, and a
+  // sender on a domain verified there, such as "Quay <alerts@example.com>".
+  resendApiKey: process.env.RESEND_API_KEY?.trim() || undefined,
+  alertEmailFrom: process.env.ALERT_EMAIL_FROM?.trim() || undefined,
   // How long before a held order's accept deadline the seller is warned (4.92).
   protectAcceptWarningSecs: num("PROTECT_ACCEPT_WARNING_SECS", 21_600),
   sorobanRpcUrl: process.env.SOROBAN_RPC_URL?.trim() || undefined,

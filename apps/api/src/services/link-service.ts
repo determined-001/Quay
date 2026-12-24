@@ -519,6 +519,8 @@ export class LinkService {
       protectedOrders?: ProtectedOrderRepository;
       /** Set when protected payments are on; returns the contract's bounds (4.87). */
       protectConfig?: { get(): Promise<ProtectConfigView | null> };
+      /** Told when a direct payment settles a link. Not awaited, so it must handle its own failures. */
+      onPaid?: (link: PaymentLink) => Promise<void>;
       links: LinkRepository;
       sellers: SellerRepository;
       webhooks: WebhookRepository;
@@ -929,6 +931,7 @@ export class LinkService {
       const paidAt = Date.parse(payment.createdAt);
       if (!Number.isNaN(paidAt)) metrics.paymentToPaidLatencySeconds.observe((Date.now() - paidAt) / 1000);
       await this.fireWebhook(link, "link.paid", { overpaid: outcome.overpaid, overpaidAmount: link.overpaidAmount });
+      void this.deps.onPaid?.(link);
       return true;
     }
 

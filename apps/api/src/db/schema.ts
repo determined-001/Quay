@@ -31,6 +31,20 @@ export const sellerSettings = sqliteTable("seller_settings", {
   updatedAt: integer("updated_at").notNull(),
 });
 
+/**
+ * Where a seller's email alerts go. Addresses are encrypted (`encryptSecret`). `email` is only
+ * ever an address whose owner typed back the code sent to it; until then it waits in `pending`.
+ */
+export const sellerAlerts = sqliteTable("seller_alerts", {
+  sellerId: text("seller_id").primaryKey(),
+  emailEncrypted: text("email_encrypted"),
+  pendingEncrypted: text("pending_encrypted"),
+  codeEncrypted: text("code_encrypted"),
+  codeExpiresAt: integer("code_expires_at"),
+  codeAttempts: integer("code_attempts").notNull().default(0),
+  updatedAt: integer("updated_at").notNull(),
+});
+
 export const links = sqliteTable("links", {
   id: text("id").primaryKey(),
   reference: text("reference").notNull().unique(),

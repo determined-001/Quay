@@ -870,6 +870,12 @@ export interface SellerSettings {
   showTransactions: boolean;
 }
 
+/** Where email alerts go. `pendingEmail` is waiting for the code sent to it. */
+export interface SellerAlerts {
+  email: string | null;
+  pendingEmail: string | null;
+}
+
 export interface PublicSellerRecord {
   seller: string;
   network: string;
@@ -911,6 +917,12 @@ export const api = {
     }),
   getProtectConfig: () => http<ProtectConfig>("/protected/config"),
 
+  getSellerAlerts: () => http<SellerAlerts>("/seller/alerts"),
+  requestAlertCode: (email: string) =>
+    http<SellerAlerts>("/seller/alerts", { method: "PUT", body: JSON.stringify({ email }) }),
+  confirmAlertCode: (code: string) =>
+    http<SellerAlerts>("/seller/alerts/confirm", { method: "POST", body: JSON.stringify({ code }) }),
+  stopAlerts: () => http<SellerAlerts>("/seller/alerts", { method: "DELETE" }),
   getSellerSettings: () => http<SellerSettings>("/seller/settings"),
   saveSellerSettings: (settings: SellerSettings) =>
     http<SellerSettings>("/seller/settings", { method: "PUT", body: JSON.stringify(settings) }),

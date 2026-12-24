@@ -61,6 +61,8 @@ export interface SellerExport {
   prefillConsents?: { anchorDomain: string; fields: string[]; grantedAt: string }[];
   anchorConnections: { anchorDomain: string; account: string; expiresAt: string }[];
   payoutFields: Record<string, string> | null;
+  /** Where email alerts go, and an address still waiting for its code. Omitted when alerts are off here. */
+  alerts?: { email: string | null; pendingEmail: string | null };
   links: {
     id: string;
     reference: string;
@@ -141,7 +143,7 @@ type ExportDeps = Pick<
   Container,
   "db" | "links" | "webhooks" | "apiKeys" | "kycConsents" | "sellerProfile" | "kycRepo"
 > &
-  Partial<Pick<Container, "piiAudit">>;
+  Partial<Pick<Container, "piiAudit" | "alerts">>;
 
 async function profileSection(c: ExportDeps, sellerId: string): Promise<SellerExport["profile"]> {
   if (!c.sellerProfile) return undefined;
@@ -358,7 +360,7 @@ export async function buildSellerExport(
   now: number = Date.now(),
 ): Promise<SellerExport> {
   const id = seller.id;
-  const [profile, kyc, disclosures, consents, prefillConsents, anchorConnections, links, payments, jobs, refunds, webhooks, apiKeys, piiAccess] =
+  const [profile, kyc, disclosures, consents, prefillConsents, anchorConnections, links, payments, jobs, refunds, webhooks, apiKeys, piiAccess, alerts] =
     await Promise.all([
       profileSection(c, id),
       kycSection(c, id),
@@ -373,6 +375,7 @@ export async function buildSellerExport(
       webhooksSection(c, id),
       apiKeysSection(c, id),
       piiAccessSection(c, id),
+      c.alerts?.state(id),
     ]);
 
   const truncated: string[] = [];
@@ -392,6 +395,7 @@ export async function buildSellerExport(
     ...(prefillConsents.length > 0 ? { prefillConsents } : {}),
     anchorConnections,
     payoutFields: seller.payoutFields,
+    ...(alerts ? { alerts: { email: alerts.email, pendingEmail: alerts.pendingEmail } } : {}),
     links: cap("links", links),
     payments: cap("payments", payments),
     offrampJobs: cap("offrampJobs", jobs),

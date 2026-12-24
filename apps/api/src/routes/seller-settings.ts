@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { buildAuthMiddleware, type AuthVariables } from "../middleware/auth";
+import type { AuthVariables } from "../middleware/auth";
+import { sessionOnly } from "../middleware/session-only";
 import type { SellerSettingsRepository } from "../repos/seller-settings";
 import type { Container } from "../services/container";
 
@@ -12,20 +13,7 @@ export function sellerSettingsRoutes(
   settings: SellerSettingsRepository,
 ): Hono<{ Variables: AuthVariables }> {
   const app = new Hono<{ Variables: AuthVariables }>();
-  app.use(
-    "*",
-    buildAuthMiddleware({
-      session: c.auth.session,
-      sellers: c.sellers,
-      revocations: c.auth.revocations,
-      apiKeyRepo: c.apiKeys,
-      allowedOrigins: c.auth.allowedOrigins,
-    }),
-    async (ctx, next) => {
-      if (ctx.get("authKind") !== "session") return ctx.json({ error: "forbidden" }, 403);
-      return next();
-    },
-  );
+  app.use("*", ...sessionOnly(c));
 
   app.get("/", async (ctx) => ctx.json(await settings.get(ctx.get("seller").id)));
 

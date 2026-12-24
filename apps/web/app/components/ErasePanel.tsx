@@ -53,8 +53,8 @@ export default function ErasePanel() {
     <section className="panel" aria-label="Erase my identity data">
       <h2>Erase my identity data</h2>
       <p className="muted" style={{ fontSize: 13, marginBottom: 12 }}>
-        Removes your saved profile, KYC records, consents, anchor sessions and saved payout details from Quay, and asks
-        your anchor to erase what it holds. This cannot be undone.
+        Removes your saved profile, KYC records, consents, anchor sessions, alert email and saved payout details from
+        Quay, and asks your anchor to erase what it holds. This cannot be undone.
       </p>
 
       {result && (

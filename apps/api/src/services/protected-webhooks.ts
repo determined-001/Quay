@@ -151,6 +151,8 @@ export interface ProtectedNotifierDeps {
   links: Pick<LinkRepository, "findById">;
   /** Queues one payload for the link's seller. */
   send(link: PaymentLink, payload: ProtectedOrderWebhookPayload): Promise<void>;
+  /** Told once the webhook is queued. Not awaited, so it must handle its own failures. */
+  alert?(link: PaymentLink, order: ProtectedOrder, event: ProtectEvent, duplicate: boolean): Promise<void>;
   logger?: Logger;
 }
 
@@ -164,6 +166,7 @@ export async function sendPendingOrderWebhooks(deps: ProtectedNotifierDeps, limi
       if (!order || !link) continue;
       const state = stateAfter(order, event);
       const acceptedByThen = state === "accepted" || state === "released";
+      const duplicate = await orders.isDuplicate(order.orderId);
       await send(
         link,
         protectedOrderPayload(
@@ -172,7 +175,7 @@ export async function sendPendingOrderWebhooks(deps: ProtectedNotifierDeps, limi
             ...order,
             state,
             releaseAt: acceptedByThen ? order.releaseAt : null,
-            duplicate: await orders.isDuplicate(order.orderId),
+            duplicate,
           },
           {
             kind: event.kind,
@@ -183,6 +186,7 @@ export async function sendPendingOrderWebhooks(deps: ProtectedNotifierDeps, limi
           },
         ),
       );
+      void deps.alert?.(link, order, event, duplicate);
     } catch (err) {
       await orders.releaseNotification(event.id);
       logger.error({ err, eventId: event.id }, "protect.webhook.failed");

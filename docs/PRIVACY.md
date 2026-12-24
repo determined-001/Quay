@@ -18,7 +18,7 @@ The operator of this Quay deployment is the data controller. The deployer must f
 | **Data Protection Officer** | `[DPO NAME AND CONTACT]` |
 | **NDPA Registration Number** | `[NDPC REGISTRATION NUMBER, IF APPLICABLE]` |
 
-**NOTICE_VERSION:** `2026.1` — the version of this notice (`NOTICE_VERSION` in `apps/web/app/privacy/page.tsx`); increment it when the notice changes materially. It is not yet what consent records store: `POST /seller/kyc/consent` currently writes a fixed `notice_version` of `1.0` into `kyc_consents` (issue 4.26), which is what `GET /seller/profile/export` and `docs/API.md` show.
+**NOTICE_VERSION:** `2026.2` — the version of this notice (`NOTICE_VERSION` in `apps/web/app/privacy/page.tsx`); increment it when the notice changes materially. It is not yet what consent records store: `POST /seller/kyc/consent` currently writes a fixed `notice_version` of `1.0` into `kyc_consents` (issue 4.26), which is what `GET /seller/profile/export` and `docs/API.md` show.
 
 ---
 
@@ -43,6 +43,7 @@ The table below lists every personal data item Quay stores, where it lives, the 
 | **API key metadata** | `api_keys.name`, `api_keys.prefix`, `api_keys.scopes` | No (key itself never stored; only scrypt hash) | Identify and scope programmatic access | Contract (service provision) | Hosting provider, DB provider | Indefinite (while key active) | Seller API key revocation |
 | **Logs (redacted)** | Application logs (stdout/file) | N/A | Debugging, monitoring, audit trail | Legitimate interest (operational stability, security) | Hosting provider, log aggregator | Per log retention policy (default 30 days) | Log rotation |
 | **Database backups** | Turso/SQLite dump files | Matches source tables | Disaster recovery | Legal obligation (business continuity) | DB provider (Turso), storage provider | 30 days (configurable) | Backup expiry / manual deletion |
+| **Alert email address (stored only if the seller asks for email alerts, and only where the operator has set up an email service)** | `seller_alerts` | **Yes (AES-256-GCM, WEBHOOK_SECRET_ENCRYPTION_KEY)** | Send the seller alerts about their orders and payments, after they confirm the address with a code | Consent (NDPA) | Email provider (Resend), Hosting provider, DB provider | Until the seller stops alerts or erases their data, or until the inactivity sweep (`KYC_RETENTION_DAYS`, default 730 days) | "Stop alerts" in Settings (`DELETE /seller/alerts`); `DELETE /seller/profile`; inactivity sweep |
 | **KYC consent records** | `kyc_consents` (4.26) | No | Record seller's consent to share fields with anchor | Legal obligation (NDPA consent) | Hosting provider, DB provider | Until erased, or until the inactivity sweep (`KYC_RETENTION_DAYS`, default 730 days); revoking consent keeps the row with `revoked_at` set | `DELETE /seller/profile` (dashboard "Erase my identity data"); inactivity sweep. Revocation (`DELETE /seller/kyc/consent/:anchorDomain`) stops future sends but does not delete the row |
 | **SEP-24 prefill consent** | `prefill_consents` | No (field names only, never values) | Record which SEP-9 fields the seller agreed to put in an anchor's SEP-24 form prefill (`/seller/kyc/prefill-consent`) | Consent (NDPA) | Hosting provider, DB provider | Until erased, or until the inactivity sweep (`KYC_RETENTION_DAYS`, default 730 days) | `DELETE /seller/profile` (dashboard "Erase my identity data"); inactivity sweep; consent can be withdrawn with an empty `PUT /seller/kyc/prefill-consent` |
 | **PII access log** | `pii_audit` | No (seller id, actor, action, field names and request id; never values) | Show who read or wrote a seller's identity data, for breach assessment | Legal obligation (NDPA security and breach duties); Legitimate interest (security) | Hosting provider, DB provider | 2 years, then deleted by a daily sweep; not removed by erasure | Daily sweep only; deliberately kept when the seller erases their data |
@@ -76,6 +77,7 @@ Invoices add personal data about third parties who are not registered Quay users
 | **Anchor** (e.g., `testanchor.stellar.org` on testnet) | KYC fields, payout fields, wallet address, SEP-10 session token | Contract (service provision); Legal obligation (anchor AML/KYC) | Anchor's own NDPA compliance; HTTPS; SEP-10 JWT scope limited to KYC/withdrawal |
 | **Hosting Provider** (Render) | All data in database, logs, backups | Contract (service provision) | Render's DPA; ISO 27001; data residency in selected region |
 | **Database Provider** (Turso/libSQL) | All data in database, backups | Contract (service provision) | Turso's DPA; encryption at rest; SOC 2 |
+| **Email Provider** (Resend, only where email alerts are on) | Seller's alert email address; link title, amount and deadline in each alert. Never the buyer's wallet | Consent | Resend's DPA; HTTPS; address confirmed by a code before any alert |
 | **Payment Sender (Buyer's Wallet)** | Seller wallet address, link reference, amount, asset | Contract (service provision) | On-chain; no additional data shared |
 | **Buyer** (receipt) | Seller name, wallet address, amount, asset, status | Contract (service provision) | Only data seller chose to display |
 | **Law Enforcement / Regulator** | Any data subject to lawful request | Legal obligation | Only on valid legal process; documented |
@@ -94,9 +96,9 @@ Data subjects (sellers) have the following rights:
 
 | Right | How to Exercise |
 |-------|-----------------|
-| **Access** | Dashboard "Download my data" (`GET /seller/profile/export`, issue 4.27): a JSON file of your profile, KYC records, consents, disclosure history, anchor connections, saved payout details, links, payments, cash-outs, webhook URLs and API key names. Session login only (API keys are refused) and limited to 5 downloads per hour. It never contains tokens, secrets or key hashes. |
+| **Access** | Dashboard "Download my data" (`GET /seller/profile/export`, issue 4.27): a JSON file of your profile, KYC records, consents, disclosure history, anchor connections, saved payout details, alert email address, links, payments, cash-outs, webhook URLs and API key names. Session login only (API keys are refused) and limited to 5 downloads per hour. It never contains tokens, secrets or key hashes. |
 | **Rectification** | Update name/profile kind in dashboard; KYC fields updated via re-submission |
-| **Erasure** | Dashboard "Erase my identity data" (`DELETE /seller/profile`, issue 4.28): you type your wallet address to confirm, Quay asks the anchor to erase its copy first, then deletes your profile, KYC records, consents, disclosure history and anchor sessions and clears saved payout fields. **Retained:** payment history (public on the Stellar ledger), links and payment records (your accounting), your seller account (your wallet login; deleting the account is a separate decision, contact the operator) and database backups (until they expire). |
+| **Erasure** | Dashboard "Erase my identity data" (`DELETE /seller/profile`, issue 4.28): you type your wallet address to confirm, Quay asks the anchor to erase its copy first, then deletes your profile, KYC records, consents, disclosure history, anchor sessions and alert email address and clears saved payout fields. **Retained:** payment history (public on the Stellar ledger), links and payment records (your accounting), your seller account (your wallet login; deleting the account is a separate decision, contact the operator) and database backups (until they expire). |
 | **Restriction** | Contact support to restrict processing of specific fields |
 | **Portability** | "Download my data" (JSON) for identity and account data; "Export CSV" on the dashboard (`GET /links/export/csv`) for payment records |
 | **Objection** | Object to processing based on legitimate interest via support |
@@ -174,4 +176,4 @@ For questions or to exercise rights:
 
 ---
 
-*Last updated: 2026. Generated from `docs/PRIVACY.md`. NOTICE_VERSION: `2026.1`.*
+*Last updated: 2026. Generated from `docs/PRIVACY.md`. NOTICE_VERSION: `2026.2`.*
