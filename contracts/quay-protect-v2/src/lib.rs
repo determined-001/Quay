@@ -483,7 +483,7 @@ fn save_new(env: &Env, id: &BytesN<32>, terms: &Terms, amount: i128, accept_dead
 
 fn pull(env: &Env, from: &Address, amount: i128) {
     let token = storage::config(env).token;
-    TokenClient::new(env, &token).transfer(from, &env.current_contract_address(), &amount);
+    TokenClient::new(env, &token).transfer(from, env.current_contract_address(), &amount);
 }
 
 /// Empties the order and saves it, before any money moves. Returns what it held.
