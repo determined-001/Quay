@@ -1,0 +1,18 @@
+[package]
+name = "quay-protect-v2"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = "30"
+
+[dev-dependencies]
+k256 = { version = "0.13", features = ["ecdsa"] }
+proptest = "1"
+soroban-sdk = { version = "30", features = ["testutils"] }
