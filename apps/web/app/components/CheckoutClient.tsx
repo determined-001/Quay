@@ -189,12 +189,22 @@ export default function CheckoutClient({
   // Post quay:paid to parent in embed mode (guarded to exactly once per link)
   useEffect(() => {
     if (!embed) return;
-    if (isSettled && !postedPaidRef.current) {
+    const protection = (
+      link as unknown as {
+        protection?: {
+          orders?: Array<{ orderId: string; state: string }>;
+        } | null;
+      }
+    ).protection;
+    const primaryOrder = protection?.orders?.[0];
+    const protectedPaid = Boolean(primaryOrder && (primaryOrder.state === "held" || primaryOrder.state === "accepted" || primaryOrder.state === "released"));
+    if ((isSettled || protectedPaid) && !postedPaidRef.current) {
       postedPaidRef.current = true;
       postToParent({
         type: "quay:paid",
         linkId: link.id,
         link: link as unknown as Record<string, unknown>,
+        ...(primaryOrder ? { protection: { orderId: primaryOrder.orderId, state: primaryOrder.state } } : {}),
       });
     }
   }, [embed, isSettled, link]);
