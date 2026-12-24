@@ -4,9 +4,10 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { api, serverNow, type LinkWithRequest, type PaymentLink } from "../../lib/api";
-import { protectedPaymentsEnabled } from "../../lib/protected-payments";
-import { ProtectedMobilePay } from "./ProtectedMobilePay";
-import { ProtectionExplainer, type ProtectionExplainerData } from "./ProtectionExplainer";
+import { formatAmount } from "../../lib/format-amount";
+import { protectionOf } from "../../lib/protected-actions";
+import { ProtectedCheckout, type ProtectedCheckoutProps } from "./ProtectedCheckout";
+import { AlertIcon, CheckIcon, ClockIcon, CloseIcon } from "./dashboard/icons";
 import WakingNotice from "./WakingNotice";
 
 const WalletPayButton = dynamic(() => import("./WalletPayButton"), {
@@ -57,13 +58,6 @@ function terminalCopy(status: string): { heading: string; detail: string } {
   }
 }
 
-/** "25" -> "25.00"; "0.4" -> "0.40"; "1.2345" is left alone. A price should
- *  never render with a bare integer, but must never lose precision either. */
-export function formatAmount(amount: string): string {
-  const [whole, fraction = ""] = amount.split(".");
-  return fraction.length >= 2 ? amount : `${whole}.${fraction.padEnd(2, "0")}`;
-}
-
 /** "9:41", or "0:07". Always mm:ss so the width does not jump every tick. */
 function formatRemaining(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));
@@ -83,9 +77,8 @@ function ExpiryCountdown({ msRemaining }: { msRemaining: number }) {
       aria-live={urgent ? "polite" : "off"}
       style={{ marginBottom: 12 }}
     >
-      {urgent ? "⚠ " : "⏳ "}
       Expires in <strong style={{ marginLeft: 4 }}>{formatRemaining(msRemaining)}</strong>
-      {urgent ? " — finish your transfer soon" : ""}
+      {urgent ? ", so finish your transfer soon" : ""}
     </div>
   );
 }
@@ -124,12 +117,15 @@ export default function CheckoutClient({
   initial,
   embed = false,
   payWith = "any",
+  record = null,
 }: {
   initial: LinkWithRequest;
   /** Rendered inside the widget's 440x680 iframe (issue 5.10) - drives tighter spacing/QR sizing via `.checkout--embed` (globals.css) and a smaller QR that CSS alone can't produce (the `size` prop is a real pixel value, not stylable). */
   embed?: boolean;
   /** "link-asset" hides the asset choice for this checkout (issue 5.49): the widget's `payWith`, read from `?pay=` by the page. */
   payWith?: "any" | "link-asset";
+  /** The seller's counts, for a protected link. */
+  record?: ProtectedCheckoutProps["record"];
 }) {
   const { request } = initial;
   const [link, setLink] = useState(initial.link);
@@ -171,6 +167,11 @@ export default function CheckoutClient({
 
   const isTerminal = TERMINAL.has(link.status) || expiredByClock;
   const isSettled = SETTLED.has(link.status);
+
+  const protection = protectionOf(link);
+  // Money still in the contract outlives the link: its order can close after the link expires.
+  const orderOpen = protection?.orders.some((o) => o.state === "held" || o.state === "accepted") ?? false;
+  const finished = isTerminal && !orderOpen;
 
   useEffect(() => {
     if (expiresAt === null || isSettled || TERMINAL.has(link.status)) return;
@@ -295,13 +296,13 @@ export default function CheckoutClient({
   // ── Polling interval ─────────────────────────────────────────────────────
 
   useEffect(() => {
-    if (isTerminal || stopped) return;
+    if (finished || stopped) return;
     let cancelled = false;
 
     // Fire immediately, and if it immediately returns a terminal status, clear timers.
     poll().then((firstLink) => {
       if (cancelled) return;
-      if (firstLink && TERMINAL.has(firstLink.status)) {
+      if (firstLink && TERMINAL.has(firstLink.status) && !orderOpen) {
         if (timerRef.current) clearTimeout(timerRef.current);
       }
     });
@@ -315,7 +316,7 @@ export default function CheckoutClient({
         poll().then((newLink) => {
           if (cancelled) return;
           // Stop if the returned link reached a terminal status (settled or expired).
-          if (newLink && TERMINAL.has(newLink.status)) {
+          if (newLink && TERMINAL.has(newLink.status) && !orderOpen) {
             return;
           }
           // Stop if consecutive failures reached the backoff/lost contact limit.
@@ -334,7 +335,35 @@ export default function CheckoutClient({
       cancelled = true;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [link.id, link.status, isTerminal, stopped, poll]);
+  }, [link.id, link.status, finished, orderOpen, stopped, poll]);
+
+  // ── RENDER: Protected ────────────────────────────────────────────────────
+
+  // Never falls through to the QR below while payable: a plain transfer would skip the contract.
+  if (protection && (protection.orders.length > 0 || !isTerminal)) {
+    return (
+      <ProtectedCheckout
+        link={link}
+        protection={protection}
+        payable={!isTerminal}
+        embed={embed}
+        record={record}
+        onClose={handleClose}
+        notice={
+          connectionLost ? (
+            <div className="sent" role="status">
+              <span>We can&apos;t reach the payment service, so this page may be out of date. Your money is not affected.</span>
+              <button type="button" className="btn btn--ghost" onClick={retry}>
+                Try again
+              </button>
+            </div>
+          ) : (
+            <WakingNotice pending={requestPending} />
+          )
+        }
+      />
+    );
+  }
 
   // ── RENDER: Settled (paid / offramp) ─────────────────────────────────────
 
@@ -342,7 +371,7 @@ export default function CheckoutClient({
     return (
       <div className={embed ? "checkout checkout--embed" : "checkout"}>
         <div className="settled-check" aria-hidden>
-          ✓
+          <CheckIcon />
         </div>
         <div className="settled">Payment received</div>
         <p className="muted" style={{ marginTop: 8 }}>
@@ -372,7 +401,7 @@ export default function CheckoutClient({
     return (
       <div className={embed ? "checkout checkout--embed" : "checkout"}>
         <div className="status-icon" aria-hidden>
-          ✓
+          <CheckIcon />
         </div>
         <div className="error-heading">Payment submitted</div>
         <p className="muted" style={{ marginTop: 8 }}>
@@ -396,7 +425,7 @@ export default function CheckoutClient({
     return (
       <div className={embed ? "checkout checkout--embed" : "checkout"}>
         <div className="error-icon" aria-hidden>
-          ⚠
+          <AlertIcon />
         </div>
         <div className="error-heading">Payment too low</div>
         <p className="muted" style={{ marginTop: 8 }}>
@@ -422,7 +451,7 @@ export default function CheckoutClient({
     return (
       <div className={embed ? "checkout checkout--embed" : "checkout"}>
         <div className="error-icon" aria-hidden>
-          {link.status === "cancelled" ? "✕" : "⏰"}
+          {link.status === "cancelled" ? <CloseIcon /> : <ClockIcon />}
         </div>
         <div className="error-heading">{copy.heading}</div>
         <p className="muted" style={{ marginTop: 8 }}>
@@ -452,12 +481,11 @@ export default function CheckoutClient({
     return (
       <div className={embed ? "checkout checkout--embed" : "checkout"}>
         <div className="error-icon" aria-hidden>
-          ⚡
+          <AlertIcon />
         </div>
         <div className="error-heading">We&apos;ve lost contact with the payment service</div>
         <p className="muted" style={{ marginTop: 8 }}>
-          Don&apos;t worry — if you already sent a payment it will still be matched. Check back in a
-          moment.
+          If you already sent a payment, it will still be matched. Check back in a moment.
         </p>
         <div style={{ marginTop: 20, display: "flex", gap: 12 }}>
           <button className="btn btn--primary" onClick={retry}>
@@ -490,13 +518,6 @@ export default function CheckoutClient({
       <div className="qr-wrap">
         <QRCodeSVG value={request.uri} size={embed ? 140 : 180} fgColor="#0b0f14" bgColor="#ffffff" level="M" />
       </div>
-      <ProtectionExplainer
-        protection={
-          (link as unknown as { protection?: ProtectionExplainerData | null }).protection ?? null
-        }
-        enabled={protectedPaymentsEnabled()}
-        payable={!TERMINAL.has(link.status)}
-      />
 
       <p className="muted" style={{ fontSize: 13 }}>
         Scan with a Stellar wallet, or
@@ -519,36 +540,9 @@ export default function CheckoutClient({
         Open in wallet
       </a>
 
-      {protectedPaymentsEnabled() &&
-        Boolean((link as unknown as { protection?: unknown }).protection) && (
-          <div style={{ marginTop: 12 }}>
-            <ProtectedMobilePay
-              prepare={async (buyerAddress) => {
-                const base = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8787").replace(/\/$/, "");
-                const res = await fetch(`${base}/links/${encodeURIComponent(link.id)}/protected/pay`, {
-                  method: "POST",
-                  headers: { "content-type": "application/json" },
-                  body: JSON.stringify({ buyer: buyerAddress }),
-                });
-                if (!res.ok) {
-                  const body = (await res.json().catch(() => ({}))) as { error?: string };
-                  throw new Error(body.error ?? `Could not prepare payment (HTTP ${res.status}).`);
-                }
-                const data = (await res.json()) as {
-                  xdr: string;
-                  networkPassphrase: string;
-                  expiresAt: number;
-                };
-                const uri = `web+stellar:tx?xdr=${encodeURIComponent(data.xdr)}&network_passphrase=${encodeURIComponent(data.networkPassphrase)}`;
-                return { uri, xdr: data.xdr, expiresAtMs: data.expiresAt };
-              }}
-            />
-          </div>
-        )}
-
       {request.memo && (
         <div className="memo-note">
-          <div className="k">Memo — must be included</div>
+          <div className="k">Memo (required)</div>
           <div className="v">{request.memo}</div>
           <p className="muted" style={{ fontSize: 12, margin: "8px 0 0" }}>
             Your wallet must send this memo so the payment can be matched. The link above sets it for

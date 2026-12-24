@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   CONTRACT_ERROR_NAMES,
+  describeProtectedError,
   POST_SUBMIT_ERROR_CODES,
   protectedErrorCopy,
   toProtectedError,
@@ -64,5 +65,23 @@ describe("protected-errors", () => {
     for (const code of POST_SUBMIT_ERROR_CODES) {
       expect(protectedErrorCopy(code).toLowerCase()).not.toContain("nothing was sent");
     }
+  });
+});
+
+describe("describeProtectedError", () => {
+  it("reads the API's error names and never shows them", () => {
+    const say = (status: number, detail: string, details = {}, action: "pay" | "reclaim" | "accept" = "pay") =>
+      describeProtectedError(new CheckoutError("conflict", status, detail, undefined, details), { action });
+    expect(say(409, "already_paid")).toContain("already moved on");
+    expect(say(409, "release_not_due")).toContain("release window");
+    expect(say(422, "self_payment")).toContain("your own link");
+    expect(say(422, "Your wallet does not have 5 USDC available.", { reason: "buyer_insufficient_balance" })).toBe(
+      "Your wallet does not have 5 USDC available. Nothing was sent.",
+    );
+    expect(say(422, "buyer_cannot_receive", { reason: "buyer_no_trustline" }, "reclaim")).toContain("stays held");
+  });
+
+  it("understands the plain objects wallets reject with", () => {
+    expect(describeProtectedError({ code: -4, message: "User declined access" })).toContain("cancelled");
   });
 });

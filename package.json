@@ -23,6 +23,7 @@
     "docs:check-env-docs": "node scripts/check-env-docs.mjs",
     "e2e": "pnpm --filter @checkout/web e2e",
     "e2e:live": "pnpm --filter @checkout/web e2e:live",
+    "e2e:testnet": "pnpm --filter @checkout/web e2e:testnet",
     "check:no-server-signing": "node scripts/check-no-server-signing.mjs",
     "check:contract-surface": "node scripts/check-contract-surface.mjs",
     "sweep": "node scripts/uptime-check.mjs && pnpm e2e:live",

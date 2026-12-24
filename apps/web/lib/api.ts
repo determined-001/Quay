@@ -80,6 +80,33 @@ export interface OfframpRequirements {
 }
 
 /** A webhook delivery record for timeline display. */
+/** `protection` on a link response (4.75). Times are epoch ms. */
+export interface ProtectionView {
+  contractId: string;
+  cap: string | null;
+  acceptSecs: number;
+  releaseSecs: number;
+  orders: {
+    orderId: string;
+    state: "held" | "accepted" | "refunded" | "reclaimed" | "released";
+    amount: string;
+    remaining: string;
+    /** Seller responses only: the public link never ties a wallet to a purchase. */
+    buyer?: string;
+    acceptDeadline: number;
+    releaseAt: number | null;
+    duplicate: boolean;
+  }[];
+}
+
+export interface ProtectedPrepared {
+  preparedId: string;
+  orderId: string;
+  xdr: string;
+  networkPassphrase: string;
+  expiresAt: number;
+}
+
 export interface WebhookDelivery {
   webhookId: string;
   linkId: string;
@@ -504,7 +531,8 @@ export class CheckoutError extends Error {
   constructor(
     readonly code: ApiErrorCode,
     readonly status: number,
-    detail: string,
+    /** The API's own words, or its error name when it sent no message. */
+    readonly detail: string,
     /** Set when `code === "kyc_required"` and the API named specific missing fields. */
     readonly missingFields?: string[],
     /** Everything else in the error body — e.g. `reason`, `trustlineUri`. */
@@ -664,7 +692,9 @@ async function http<T>(path: string, init?: RequestInit & { idempotencyKey?: str
       ...init,
       headers,
       cache: "no-store",
-      credentials: "include", // send the httpOnly session cookie cross-origin
+      // Sends the httpOnly session cookie cross-origin. The public seller record answers any
+      // origin (`*`), which browsers refuse to combine with credentials, so it opts out.
+      credentials: init?.credentials ?? "include",
     });
   } catch {
     throw new CheckoutError("unreachable", 0, "Network request failed");
@@ -729,6 +759,16 @@ export interface CreateLinkInput {
   amount: string;
   assetCode: "USDC" | "XLM";
   expiresInMinutes?: number;
+  /** Pay through the quay-protect contract. Absent or null makes an ordinary link. */
+  protection?: { acceptSecs: number; releaseSecs: number } | null;
+}
+
+/** `GET /protected/config`: the cap and window bounds read from the contract. */
+export interface ProtectConfig {
+  contractId: string;
+  cap: string;
+  acceptSecs: { min: number; max: number };
+  releaseSecs: { min: number; max: number };
 }
 
 export interface WebhookDelivery {
@@ -811,12 +851,38 @@ export interface PublicSellerRecord {
 }
 
 export const api = {
+  prepareProtectedPay: (id: string, buyer: string) =>
+    http<ProtectedPrepared>(`/links/${id}/protected/pay`, { method: "POST", body: JSON.stringify({ buyer }) }),
+  prepareReclaim: (id: string, orderId: string, source: string) =>
+    http<ProtectedPrepared>(`/links/${id}/protected/reclaim`, {
+      method: "POST",
+      body: JSON.stringify({ orderId, source }),
+    }),
+  prepareConfirm: (id: string, orderId: string, buyer: string) =>
+    http<ProtectedPrepared>(`/links/${id}/protected/confirm`, {
+      method: "POST",
+      body: JSON.stringify({ orderId, buyer }),
+    }),
+  prepareRelease: (id: string, orderId: string) =>
+    http<ProtectedPrepared>(`/links/${id}/protected/release`, { method: "POST", body: JSON.stringify({ orderId }) }),
+  prepareAccept: (id: string, orderId: string) =>
+    http<ProtectedPrepared>(`/links/${id}/protected/accept`, { method: "POST", body: JSON.stringify({ orderId }) }),
+  prepareProtectedRefund: (id: string, orderId: string, amount: string) =>
+    http<ProtectedPrepared>(`/links/${id}/protected/refund`, { method: "POST", body: JSON.stringify({ orderId, amount }) }),
+  submitProtected: (id: string, preparedId: string, signedXdr: string) =>
+    http<{ txHash: string; status: "pending" }>(`/links/${id}/protected/submit`, {
+      method: "POST",
+      body: JSON.stringify({ preparedId, signedXdr }),
+    }),
+  getProtectConfig: () => http<ProtectConfig>("/protected/config"),
+
   getSellerRecord: (address: string) =>
-    http<PublicSellerRecord>(`/sellers/${encodeURIComponent(address)}/record`),
+    http<PublicSellerRecord>(`/sellers/${encodeURIComponent(address)}/record`, { credentials: "omit" }),
 
   getSellerRecordPage: (address: string, kind: SellerRecordKind, before?: string) =>
     http<{ events: SellerRecordEntry[]; nextBefore: string | null }>(
       `/sellers/${encodeURIComponent(address)}/record/${kind}?limit=50${before ? `&before=${encodeURIComponent(before)}` : ""}`,
+      { credentials: "omit" },
     ),
 
   createLink: (input: CreateLinkInput, idempotencyKey?: string) =>

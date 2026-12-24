@@ -30,6 +30,23 @@ export function liveWebUrl(): string {
   return envOr("E2E_LIVE_WEB_URL", "https://quay-web.vercel.app");
 }
 
+/** An API and web app with protected payments on, already running (`pnpm e2e:testnet`). */
+export function testnetApiUrl(): string {
+  return envOr("E2E_TESTNET_API_URL", "http://localhost:8787");
+}
+
+export function testnetWebUrl(): string {
+  return envOr("E2E_TESTNET_WEB_URL", "http://localhost:3000");
+}
+
+export function isTestnetRun(): boolean {
+  if (process.env.E2E_TESTNET === "1") return true;
+  const testnet = process.argv.includes("--project=testnet");
+  // Workers re-read the config without these arguments.
+  if (testnet) process.env.E2E_TESTNET = "1";
+  return testnet;
+}
+
 /** True when this invocation targets the deployed site (`--project=live`,
  *  as `pnpm e2e:live` and `pnpm sweep` run it) — the config then boots no
  *  local servers. */

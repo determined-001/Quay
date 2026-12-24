@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deadlineElapsed, formatDeadline, formatTimeLeft } from "../lib/deadline-format";
+import { deadlineElapsed, formatDeadline, formatTimeLeft, formatWindow } from "../lib/deadline-format";
 
 // Issue 5.67: accept and release windows are hours or days long, so the
 // m:ss quote countdown is useless for them. These helpers are pure and
@@ -54,5 +54,20 @@ describe("deadlineElapsed", () => {
     expect(deadlineElapsed(deadline - 1, deadline, "after")).toBe(false);
     expect(deadlineElapsed(deadline, deadline, "after")).toBe(false);
     expect(deadlineElapsed(deadline + 1, deadline, "after")).toBe(true);
+  });
+});
+
+describe("formatWindow", () => {
+  it("names a window in the largest unit that states it exactly", () => {
+    expect(formatWindow(3 * 86_400)).toBe("3 days");
+    expect(formatWindow(86_400)).toBe("1 day");
+    expect(formatWindow(36 * 3_600)).toBe("36 hours");
+    expect(formatWindow(5_400)).toBe("90 minutes");
+    expect(formatWindow(60)).toBe("1 minute");
+    expect(formatWindow(45)).toBe("45 seconds");
+  });
+
+  it("is null without a window", () => {
+    for (const none of [null, undefined, 0, -3600]) expect(formatWindow(none)).toBeNull();
   });
 });

@@ -947,6 +947,8 @@ the one relay. No order state changes until the contract's event has been read.
 | --- | --- | --- |
 | `GET /protected/config` | public | returns `{ contractId, network, cap, acceptSecs, releaseSecs, audited: false }`; `503 protection_unavailable` if the contract cannot be read |
 | `POST /links/:id/protected/pay` | public | `{ buyer }` |
+| `POST /links/:id/protected/reclaim` | public | `{ orderId, source }`, after the accept deadline; also returns `isBuyer` |
+| `POST /links/:id/protected/confirm` | public | `{ orderId, buyer }`; `404` unless `buyer` is the wallet that paid |
 | `POST /links/:id/protected/accept` | seller, `protected:manage` | `{ orderId? }` |
 | `POST /links/:id/protected/refund` | seller, `protected:manage` | `{ orderId?, amount }`, also returns `destination` |
 | `POST /links/:id/protected/release` | seller, `protected:manage` | `{ orderId? }` |
@@ -967,6 +969,8 @@ Link responses carry `protection` (`null` for an ordinary link): `contractId`, `
 | `409` | `not_held`, `not_accepted`, `order_closed`, `accept_deadline_passed`, `release_not_due`, `refund_exceeds_remaining` | The order's state or time does not allow it |
 | `409` | `refund_through_contract` | A classic refund of money the contract still holds |
 | `422` | `buyer_cannot_pay`, `self_payment` | The buyer's wallet cannot make this payment |
+| `409` | `accept_deadline_not_passed` | Too early to reclaim; carries `acceptDeadline` |
+| `422` | `buyer_cannot_receive`, `source_account_missing` | The buyer has no USDC trustline (the money stays held until they add one), or `source` does not exist |
 | `400` | `invalid_xdr`, `not_the_prepared_transaction`, `order_id_required` | Submit or order selection is wrong |
 | `409` | `prepared_transaction_expired` | Prepare again |
 | `503` | `try_again_later`, `rpc_unavailable`, `protection_unavailable` | Retry |

@@ -73,7 +73,7 @@ function setup(options: { orders?: ProtectedOrder[]; send?: () => Promise<SendRe
       },
       releaseSubmission: async (id: string) => void (rows.get(id)!.submittedTxHash = null),
     } as never,
-    client: { buildPay: call, buildAccept: call, buildRefund: call, buildRelease: call },
+    client: { buildPay: call, buildAccept: call, buildRefund: call, buildRelease: call, buildReclaim: call, buildConfirm: call },
     preflight: async () => ({ ok: true }),
     send: async () => {
       sends++;

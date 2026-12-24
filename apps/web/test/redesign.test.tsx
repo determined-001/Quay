@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PaymentLink } from "@checkout/core";
 
-import { formatAmount } from "../app/components/CheckoutClient";
+import { formatAmount } from "../lib/format-amount";
 import { LogoMark } from "../app/components/Logo";
 import Reveal from "../app/components/Reveal";
 import { awaitingPayment, PAID_STATUSES, totalReceived } from "../lib/dashboard-metrics";

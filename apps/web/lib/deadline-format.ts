@@ -41,6 +41,16 @@ export function formatTimeLeft(ms: number): string {
   return `${days} ${days === 1 ? "day" : "days"} ${hours} h`;
 }
 
+/** A contract window in whole days, hours, minutes or seconds; null when there is none. */
+export function formatWindow(seconds?: number | null): string | null {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return null;
+  // The largest unit that states the window exactly.
+  const units: [number, string][] = [[86_400, "day"], [3600, "hour"], [60, "minute"], [1, "second"]];
+  const [size, unit] = units.find(([secs]) => seconds % secs === 0) ?? [1, "second"];
+  const count = Math.floor(seconds / size);
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+
 /** The absolute local date and time with the zone, e.g. "12 Dec, 14:00 GMT+1".
  *  Pass `timeZone` (IANA name) to pin the zone in tests. */
 export function formatDeadline(ts: number, timeZone?: string): string {

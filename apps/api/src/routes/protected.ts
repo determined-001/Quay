@@ -12,6 +12,10 @@ const payBody = z.object({
   buyer: z.string().refine((v) => StrKey.isValidEd25519PublicKey(v), "buyer must be a G address"),
 });
 const submitBody = z.object({ preparedId: z.string().min(1).max(64), signedXdr: z.string().min(1).max(64_000) });
+const address = z.string().refine((v) => StrKey.isValidEd25519PublicKey(v), "must be a G address");
+const orderId = z.string().regex(/^[0-9a-f]{64}$/);
+const reclaimBody = z.object({ orderId, source: address });
+const confirmBody = z.object({ orderId, buyer: address });
 const sellerBody = z.object({ orderId: z.string().regex(/^[0-9a-f]{64}$/).optional() });
 const refundBody = sellerBody.extend({ amount: z.string().min(1).max(32) });
 
@@ -54,6 +58,14 @@ export function protectedRoutes(c: Container, strictRateLimit: MiddlewareHandler
   // no order state: that happens when the contract's event is ingested (4.73).
   app.post("/:id/protected/submit", gate, strictRateLimit, (ctx) =>
     handle(ctx, submitBody, (s, body) => s.submitPrepared(ctx.req.param("id"), body.preparedId, body.signedXdr), 202),
+  );
+
+  // Public: the page never learns the buyer's address, so the server checks it (4.79).
+  app.post("/:id/protected/reclaim", gate, strictRateLimit, (ctx) =>
+    handle(ctx, reclaimBody, (s, body) => s.prepareReclaim(ctx.req.param("id"), body.orderId, body.source)),
+  );
+  app.post("/:id/protected/confirm", gate, strictRateLimit, (ctx) =>
+    handle(ctx, confirmBody, (s, body) => s.prepareConfirm(ctx.req.param("id"), body.orderId, body.buyer)),
   );
 
   const seller = [gate, strictRateLimit, auth, requireScope("protected:manage"), idempotent] as const;

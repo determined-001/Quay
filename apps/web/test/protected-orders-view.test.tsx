@@ -95,7 +95,7 @@ describe("ProtectedOrdersView", () => {
     expect(html.match(/>Refund</g)).toHaveLength(2);
   });
 
-  it("shows 'Release to me' only at or after releaseAt (exact second boundary)", () => {
+  it("offers Collect only at or after releaseAt (exact second boundary)", () => {
     const before = renderToString(
       <ProtectedOrdersView
         orders={[BASE_ORDERS[2]!]}
@@ -103,7 +103,7 @@ describe("ProtectedOrdersView", () => {
         onRelease={vi.fn()}
       />,
     );
-    expect(before).not.toContain("Release to me");
+    expect(before).not.toContain(">Collect<");
 
     const atExact = renderToString(
       <ProtectedOrdersView
@@ -112,6 +112,6 @@ describe("ProtectedOrdersView", () => {
         onRelease={vi.fn()}
       />,
     );
-    expect(atExact).toContain("Release to me");
+    expect(atExact).toContain(">Collect<");
   });
 });

@@ -17,6 +17,10 @@ import { TimelineClient, PendingTransferAction } from "./TimelineClient";
 import SessionGate from "../../components/SessionGate";
 import NetworkChip from "../../components/NetworkChip";
 import RefundSheet from "../../components/RefundSheet";
+import AcceptSheet from "../../components/AcceptSheet";
+import { protectionOf } from "../../../lib/protected-actions";
+import { protectedPaymentsEnabled } from "../../../lib/protected-payments";
+import { serverNow } from "../../../lib/api";
 import { REFUNDS_ENABLED } from "../../components/dashboard/config";
 import { addressUrl, explorerUrl } from "../../../lib/explorer";
 import { RefundBadge } from "../../components/dashboard/PaymentsView";
@@ -313,6 +317,7 @@ type DetailState =
 export function LinkDetailClient({ id }: { id: string }) {
   const [state, setState] = useState<DetailState>({ status: "loading" });
   const [refundOpen, setRefundOpen] = useState(false);
+  const [acceptOpen, setAcceptOpen] = useState(false);
 
   const loadDetail = useCallback(async () => {
     setState({ status: "loading" });
@@ -394,6 +399,9 @@ export function LinkDetailClient({ id }: { id: string }) {
 
   const events = buildTimeline(link, deliveries, offrampPoll, refunds, state.protectedEvents);
   const canRefund = REFUNDS_ENABLED && hasRefundableAmount(link, refundSummary);
+  const protection = protectedPaymentsEnabled() ? protectionOf(link) : null;
+  const order = protection?.orders[0];
+  const canAccept = order?.state === "held" && serverNow() <= order.acceptDeadline;
 
   return (
     <main className="shell">
@@ -420,6 +428,16 @@ export function LinkDetailClient({ id }: { id: string }) {
               {link.status.replace("offramp_", "off-ramp ").replace("_", " ")}
             </span>
             <RefundBadge summary={refundSummary} />
+            {canAccept && (
+              <button
+                type="button"
+                className="btn btn--primary btn--sm"
+                style={{ marginTop: 10 }}
+                onClick={() => setAcceptOpen(true)}
+              >
+                Accept order
+              </button>
+            )}
             {canRefund && (
               <button
                 type="button"
@@ -618,6 +636,18 @@ export function LinkDetailClient({ id }: { id: string }) {
         <TimelineClient linkId={link.id} reference={link.reference} />
       </section>
 
+      {acceptOpen && protection && order && (
+        <AcceptSheet
+          linkId={link.id}
+          seller={link.destination}
+          amount={order.remaining}
+          protection={protection}
+          onClose={() => {
+            setAcceptOpen(false);
+            void loadDetail();
+          }}
+        />
+      )}
       {REFUNDS_ENABLED && refundOpen && (
         <RefundSheet
           linkId={link.id}

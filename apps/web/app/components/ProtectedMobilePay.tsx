@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { StrKey } from "@stellar/stellar-sdk";
+import { describeProtectedError } from "../../lib/protected-errors";
 
 export const MAX_QR_URI_LENGTH = 2900;
 
@@ -78,8 +79,8 @@ export function ProtectedMobilePay({
       setNowMs(Date.now());
       setPrepared(next);
       setCopied(false);
-    } catch {
-      setError("Could not prepare the mobile payment code. Nothing was sent.");
+    } catch (err) {
+      setError(describeProtectedError(err, { role: "buyer", action: "pay" }));
     } finally {
       setLoading(false);
     }

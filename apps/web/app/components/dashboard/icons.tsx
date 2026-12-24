@@ -76,6 +76,19 @@ export const CheckIcon = () => (
   </Svg>
 );
 
+export const AlertIcon = () => (
+  <Svg>
+    <path d="M10 3.5 17 16H3l7-12.5ZM10 8.5v3.2M10 13.9v.1" />
+  </Svg>
+);
+
+export const ClockIcon = () => (
+  <Svg>
+    <circle cx="10" cy="10" r="6.5" />
+    <path d="M10 6.5V10l2.5 1.5" />
+  </Svg>
+);
+
 export const ArrowIcon = () => (
   <Svg size={16}>
     <path d="M5 15 15 5M7.5 5H15v7.5" />

@@ -32,6 +32,11 @@ import Alerts from "./dashboard/Alerts";
 import CashOutView from "./dashboard/CashOutView";
 import { INVOICES_ENABLED, OFFRAMP_CURRENCY, OFFRAMP_ENABLED, OFFRAMP_IS_MOCK, PROTECTED_PAYMENTS_ENABLED, REFUNDS_ENABLED } from "./dashboard/config";
 import CreateLinkSheet, { type NewLink } from "./dashboard/CreateLinkSheet";
+import AcceptSheet from "./AcceptSheet";
+import ProtectedRefundSheet from "./ProtectedRefundSheet";
+import ReleaseSheet from "./ReleaseSheet";
+import { protectionOf } from "../../lib/protected-actions";
+import { protectedPaymentsEnabled } from "../../lib/protected-payments";
 import DevelopersView from "./dashboard/DevelopersView";
 import HomeView from "./dashboard/HomeView";
 import InvoiceSheet, { InvoiceSheetError } from "./dashboard/InvoiceSheet";
@@ -87,6 +92,9 @@ export default function Dashboard() {
   const [pendingTransferLinkId, setPendingTransferLinkId] = useState<string | null>(null);
   // Which link has the refund sheet open (issue 5.44).
   const [refundLinkId, setRefundLinkId] = useState<string | null>(null);
+  const [acceptLinkId, setAcceptLinkId] = useState<string | null>(null);
+  const [collecting, setCollecting] = useState<{ linkId: string; orderId: string } | null>(null);
+  const [heldRefund, setHeldRefund] = useState<{ linkId: string; orderId: string } | null>(null);
 
   const [view, setView] = useState<View>("home");
   // The Developers area is mounted the first time it is opened and kept after,
@@ -365,6 +373,10 @@ export default function Dashboard() {
       if (e instanceof CheckoutError && e.code === "destination_cannot_receive") {
         void refreshTrustline(); // don't wait up to 15s for the banner to catch up
       }
+      // The contract's own limit, which can differ from the one the form last read.
+      if (e instanceof CheckoutError && e.message === "amount_above_cap") {
+        throw new Error(`Protected payments are limited to ${String(e.details?.cap)} USDC each.`);
+      }
       throw new Error(
         e instanceof CheckoutError ? describeError(e) : "Failed to create the payment link. Please try again.",
       );
@@ -391,6 +403,12 @@ export default function Dashboard() {
 
   // The link the modal is operating on; null when closed.
   const cashOutLink = cashOutLinkId ? (links.find((l) => l.id === cashOutLinkId) ?? null) : null;
+  const acceptLink = acceptLinkId ? (links.find((l) => l.id === acceptLinkId) ?? null) : null;
+  const acceptProtection = acceptLink ? protectionOf(acceptLink) : null;
+  const collectLink = collecting ? (links.find((l) => l.id === collecting.linkId) ?? null) : null;
+  const collectProtection = collectLink ? protectionOf(collectLink) : null;
+  const heldRefundLink = heldRefund ? (links.find((l) => l.id === heldRefund.linkId) ?? null) : null;
+  const heldRefundProtection = heldRefundLink ? protectionOf(heldRefundLink) : null;
   const refundLink = refundLinkId ? (links.find((l) => l.id === refundLinkId) ?? null) : null;
 
   // Real anchor and not yet verified: never let the seller submit a cash-out
@@ -413,6 +431,10 @@ export default function Dashboard() {
     onCashOut: (id: string) => setCashOutLinkId(id),
     onPendingTransfer: (id: string) => setPendingTransferLinkId(id),
     onRefund: REFUNDS_ENABLED ? (id: string) => setRefundLinkId(id) : undefined,
+    onAccept: protectedPaymentsEnabled() ? (id: string) => setAcceptLinkId(id) : undefined,
+    onProtectedRefund: protectedPaymentsEnabled()
+      ? (linkId: string, orderId: string) => setHeldRefund({ linkId, orderId })
+      : undefined,
     cashOutBlocked,
     anchorAuth,
     now,
@@ -485,27 +507,8 @@ export default function Dashboard() {
         {PROTECTED_PAYMENTS_ENABLED && view === "protected" && (
           <ProtectedOrdersView
             orders={links.flatMap((l): ProtectedOrderListItem[] => {
-              const p = (l as unknown as {
-                protection?: {
-                  orders?: Array<{
-                    orderId: string;
-                    state: ProtectedOrderListItem["state"];
-                    amount: string;
-                    remaining: string;
-                    acceptDeadline: number;
-                    releaseAt?: number | null;
-                    duplicate?: boolean;
-                  }>;
-                } | null;
-                protectionWarnings?: Array<{ orderId: string }>;
-              }).protection;
-              const warnings = new Set(
-                ((l as unknown as { protectionWarnings?: Array<{ orderId: string }> }).protectionWarnings ?? []).map(
-                  (w) => w.orderId,
-                ),
-              );
-              if (!p?.orders?.length) return [];
-              return p.orders.map((o) => ({
+              const { protectionWarnings = [] } = l as { protectionWarnings?: { orderId: string }[] };
+              return (protectionOf(l)?.orders ?? []).map((o) => ({
                 orderId: o.orderId,
                 linkId: l.id,
                 title: l.title || l.id,
@@ -516,10 +519,13 @@ export default function Dashboard() {
                 acceptDeadline: Math.floor(o.acceptDeadline / 1000),
                 releaseAt: typeof o.releaseAt === "number" ? Math.floor(o.releaseAt / 1000) : null,
                 duplicate: o.duplicate,
-                nearDeadline: warnings.has(o.orderId),
+                nearDeadline: protectionWarnings.some((w) => w.orderId === o.orderId),
               }));
             })}
             nowSecs={Math.floor(now / 1000)}
+            onAccept={({ linkId }) => setAcceptLinkId(linkId)}
+            onRefund={({ linkId, orderId }) => setHeldRefund({ linkId, orderId })}
+            onRelease={({ linkId, orderId }) => setCollecting({ linkId, orderId })}
           />
         )}
 
@@ -548,6 +554,42 @@ export default function Dashboard() {
         )}
       </Shell>
 
+      {acceptLink && acceptProtection?.orders[0] && (
+        <AcceptSheet
+          linkId={acceptLink.id}
+          seller={acceptLink.destination}
+          amount={acceptProtection.orders[0].remaining}
+          protection={acceptProtection}
+          onClose={() => {
+            setAcceptLinkId(null);
+            void refresh();
+          }}
+        />
+      )}
+      {collecting && collectLink && collectProtection && (
+        <ReleaseSheet
+          linkId={collectLink.id}
+          seller={collectLink.destination}
+          orderId={collecting.orderId}
+          protection={collectProtection}
+          onClose={() => {
+            setCollecting(null);
+            void refresh();
+          }}
+        />
+      )}
+      {heldRefund && heldRefundLink && heldRefundProtection && (
+        <ProtectedRefundSheet
+          linkId={heldRefundLink.id}
+          seller={heldRefundLink.destination}
+          orderId={heldRefund.orderId}
+          protection={heldRefundProtection}
+          onClose={() => {
+            setHeldRefund(null);
+            void refresh();
+          }}
+        />
+      )}
       {createOpen && <CreateLinkSheet onClose={() => setCreateOpen(false)} onSubmit={createLink} />}
 
       {invoiceSheet && (

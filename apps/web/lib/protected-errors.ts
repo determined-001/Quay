@@ -62,11 +62,37 @@ export interface ProtectedErrorContext {
   supportedWallets?: string;
 }
 
+/** The API's error names for protected orders, which arrive as `CheckoutError.detail`. */
+const API_ERRORS: Record<string, ProtectedErrorCode> = {
+  already_paid: "OrderClosed",
+  link_not_payable: "OrderClosed",
+  link_expired: "OrderClosed",
+  order_closed: "OrderClosed",
+  not_held: "NotHeld",
+  not_accepted: "NotAccepted",
+  accept_deadline_passed: "AcceptDeadlinePassed",
+  accept_deadline_not_passed: "AcceptDeadlineNotPassed",
+  release_not_due: "ReleaseNotDue",
+  refund_exceeds_remaining: "RefundExceedsRemaining",
+  self_payment: "SelfPayment",
+  source_account_missing: "no_fee_balance",
+  prepared_transaction_expired: "transaction_expired",
+  submission_rejected: "submit_failed",
+  simulation_failed: "simulation_failed",
+};
+
 const CONTRACT_NAME_SET = new Set<string>(Object.values(CONTRACT_ERROR_NAMES));
+
+/** Wallets reject with plain `{ code, message }` objects, not Errors. */
+function messageOf(cause: unknown): string {
+  if (typeof cause === "string") return cause;
+  const message = cause && typeof cause === "object" ? (cause as { message?: unknown }).message : null;
+  return typeof message === "string" ? message : "";
+}
 
 function extractContractErrorCode(cause: unknown): ContractErrorName | null {
   if (cause instanceof CheckoutError) {
-    const rawCode = cause.details.contractErrorCode ?? cause.details.errorCode;
+    const rawCode = cause.details.contractErrorCode ?? cause.details.errorCode ?? cause.details.code;
     if (typeof rawCode === "number" && Object.hasOwn(CONTRACT_ERROR_NAMES, rawCode)) {
       return CONTRACT_ERROR_NAMES[rawCode as ContractErrorCode];
     }
@@ -75,7 +101,7 @@ function extractContractErrorCode(cause: unknown): ContractErrorName | null {
       return rawName as ContractErrorName;
     }
   }
-  const msg = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+  const msg = messageOf(cause);
   const match = /Error\(Contract,\s*#(\d+)\)/.exec(msg);
   if (match) {
     const num = Number(match[1]);
@@ -95,6 +121,7 @@ export function toProtectedError(cause: unknown): ProtectedErrorCode {
   if (contractErr) return contractErr;
 
   if (cause instanceof CheckoutError) {
+    if (Object.hasOwn(API_ERRORS, cause.detail)) return API_ERRORS[cause.detail]!;
     switch (cause.code) {
       case "wallet_rejected":
         return "user_rejected";
@@ -114,8 +141,7 @@ export function toProtectedError(cause: unknown): ProtectedErrorCode {
     }
   }
 
-  const rawMsg = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
-  const msg = rawMsg.toLowerCase();
+  const msg = messageOf(cause).toLowerCase();
 
   if (
     msg.includes("unsupported") &&
@@ -123,7 +149,7 @@ export function toProtectedError(cause: unknown): ProtectedErrorCode {
   ) {
     return "unsupported_wallet";
   }
-  if (msg.includes("user rejected") || msg.includes("user declined") || msg.includes("cancelled")) {
+  if (/\b(reject|declin|denied|cancel|closed the modal)/.test(msg)) {
     return "user_rejected";
   }
   if (msg.includes("wrong network") || msg.includes("network passphrase")) {
@@ -149,6 +175,30 @@ export function toProtectedError(cause: unknown): ProtectedErrorCode {
   }
 
   return "unavailable";
+}
+
+/** One sentence for a failed step. Never shows a code, a check name or a raw API error. */
+export function describeProtectedError(
+  cause: unknown,
+  context: ProtectedErrorContext & { action?: "pay" | "reclaim" | "confirm" | "accept" | "refund" | "release" } = {},
+): string {
+  if (messageOf(cause).startsWith("Not signed:")) {
+    return "The transaction did not match what this page shows, so your wallet was not asked to sign it. Nothing was sent.";
+  }
+  if (cause instanceof CheckoutError) {
+    if (cause.detail === "buyer_cannot_receive") {
+      return "The wallet that paid can't receive USDC right now, so the money stays held for it. Add USDC to that wallet, then try again.";
+    }
+    // The preflight answers in plain words.
+    if (cause.status === 422 && String(cause.details.reason).startsWith("buyer_")) {
+      return `${cause.detail} Nothing was sent.`;
+    }
+    if (cause.code === "not_found" && context.action === "confirm") {
+      return "That is not the wallet that paid. Only the paying wallet can confirm. Nothing was sent.";
+    }
+    if (cause.code === "rate_limited") return "Too many tries in a row. Wait a minute, then try again. Nothing was sent.";
+  }
+  return protectedErrorCopy(toProtectedError(cause), context);
 }
 
 /**
