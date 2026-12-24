@@ -60,7 +60,7 @@ describe("AcceptSheet", () => {
     const sign = vi.spyOn(wallet, "signTransaction");
     await render();
     await act(async () => button("Accept and sign")!.click());
-    expect(container.textContent).toContain("does not match");
+    expect(container.textContent).toContain("your wallet was not asked to sign it");
     expect(sign).not.toHaveBeenCalled();
   });
 

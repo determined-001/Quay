@@ -34,6 +34,7 @@ import { INVOICES_ENABLED, OFFRAMP_CURRENCY, OFFRAMP_ENABLED, OFFRAMP_IS_MOCK, P
 import CreateLinkSheet, { type NewLink } from "./dashboard/CreateLinkSheet";
 import AcceptSheet from "./AcceptSheet";
 import ProtectedRefundSheet from "./ProtectedRefundSheet";
+import ReleaseSheet from "./ReleaseSheet";
 import { protectionOf } from "../../lib/protected-actions";
 import { protectedPaymentsEnabled } from "../../lib/protected-payments";
 import DevelopersView from "./dashboard/DevelopersView";
@@ -92,6 +93,7 @@ export default function Dashboard() {
   // Which link has the refund sheet open (issue 5.44).
   const [refundLinkId, setRefundLinkId] = useState<string | null>(null);
   const [acceptLinkId, setAcceptLinkId] = useState<string | null>(null);
+  const [collecting, setCollecting] = useState<{ linkId: string; orderId: string } | null>(null);
   const [heldRefund, setHeldRefund] = useState<{ linkId: string; orderId: string } | null>(null);
 
   const [view, setView] = useState<View>("home");
@@ -403,6 +405,8 @@ export default function Dashboard() {
   const cashOutLink = cashOutLinkId ? (links.find((l) => l.id === cashOutLinkId) ?? null) : null;
   const acceptLink = acceptLinkId ? (links.find((l) => l.id === acceptLinkId) ?? null) : null;
   const acceptProtection = acceptLink ? protectionOf(acceptLink) : null;
+  const collectLink = collecting ? (links.find((l) => l.id === collecting.linkId) ?? null) : null;
+  const collectProtection = collectLink ? protectionOf(collectLink) : null;
   const heldRefundLink = heldRefund ? (links.find((l) => l.id === heldRefund.linkId) ?? null) : null;
   const heldRefundProtection = heldRefundLink ? protectionOf(heldRefundLink) : null;
   const refundLink = refundLinkId ? (links.find((l) => l.id === refundLinkId) ?? null) : null;
@@ -503,27 +507,8 @@ export default function Dashboard() {
         {PROTECTED_PAYMENTS_ENABLED && view === "protected" && (
           <ProtectedOrdersView
             orders={links.flatMap((l): ProtectedOrderListItem[] => {
-              const p = (l as unknown as {
-                protection?: {
-                  orders?: Array<{
-                    orderId: string;
-                    state: ProtectedOrderListItem["state"];
-                    amount: string;
-                    remaining: string;
-                    acceptDeadline: number;
-                    releaseAt?: number | null;
-                    duplicate?: boolean;
-                  }>;
-                } | null;
-                protectionWarnings?: Array<{ orderId: string }>;
-              }).protection;
-              const warnings = new Set(
-                ((l as unknown as { protectionWarnings?: Array<{ orderId: string }> }).protectionWarnings ?? []).map(
-                  (w) => w.orderId,
-                ),
-              );
-              if (!p?.orders?.length) return [];
-              return p.orders.map((o) => ({
+              const { protectionWarnings = [] } = l as { protectionWarnings?: { orderId: string }[] };
+              return (protectionOf(l)?.orders ?? []).map((o) => ({
                 orderId: o.orderId,
                 linkId: l.id,
                 title: l.title || l.id,
@@ -534,10 +519,13 @@ export default function Dashboard() {
                 acceptDeadline: Math.floor(o.acceptDeadline / 1000),
                 releaseAt: typeof o.releaseAt === "number" ? Math.floor(o.releaseAt / 1000) : null,
                 duplicate: o.duplicate,
-                nearDeadline: warnings.has(o.orderId),
+                nearDeadline: protectionWarnings.some((w) => w.orderId === o.orderId),
               }));
             })}
             nowSecs={Math.floor(now / 1000)}
+            onAccept={({ linkId }) => setAcceptLinkId(linkId)}
+            onRefund={({ linkId, orderId }) => setHeldRefund({ linkId, orderId })}
+            onRelease={({ linkId, orderId }) => setCollecting({ linkId, orderId })}
           />
         )}
 
@@ -574,6 +562,18 @@ export default function Dashboard() {
           protection={acceptProtection}
           onClose={() => {
             setAcceptLinkId(null);
+            void refresh();
+          }}
+        />
+      )}
+      {collecting && collectLink && collectProtection && (
+        <ReleaseSheet
+          linkId={collectLink.id}
+          seller={collectLink.destination}
+          orderId={collecting.orderId}
+          protection={collectProtection}
+          onClose={() => {
+            setCollecting(null);
             void refresh();
           }}
         />

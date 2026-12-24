@@ -10,7 +10,7 @@
   border-right: 1px solid var(--hairline);
   background: color-mix(in srgb, var(--surface) 55%, transparent);
 }
-.app__brand { display: flex; align-items: center; gap: 10px; padding: 2px 10px 26px; }
+.app__brand { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 2px 10px 26px; }
 .app__body { min-width: 0; }
 .app__main { max-width: 1080px; margin: 0 auto; padding: 38px 44px 90px; outline: none; }
 .app__top, .tabbar { display: none; }
@@ -157,6 +157,9 @@
 .prow__fiat span { opacity: 0.8; }
 .prow__actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; }
 .prow__note { font-size: 12.5px; color: var(--muted); }
+.plist--orders .status-rail { width: 100%; justify-content: flex-start; margin: 2px 0 0; font-size: 12.5px; }
+.plist--orders .prow__status { display: flex; flex-wrap: wrap; gap: 6px; }
+.plist--orders .prow__actions { flex-wrap: nowrap; min-width: 164px; }
 
 .badge { display: inline-flex; align-items: center; gap: 7px; padding: 3px 11px 3px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 500; white-space: nowrap; background: var(--veil); color: var(--muted); box-shadow: inset 0 0 0 1px var(--hairline); }
 .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }

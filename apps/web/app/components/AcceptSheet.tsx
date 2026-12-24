@@ -3,7 +3,9 @@
 import { useId, useRef, useState } from "react";
 import { api, serverNow, type ProtectionView } from "../../lib/api";
 import { formatDeadline } from "../../lib/deadline-format";
+import { formatAmount } from "../../lib/format-amount";
 import { signAndSubmit, waitForOrder } from "../../lib/protected-actions";
+import { describeProtectedError } from "../../lib/protected-errors";
 import { connectWallet } from "../../lib/wallet";
 import { Countdown } from "./Countdown";
 import { CheckIcon, CloseIcon } from "./dashboard/icons";
@@ -58,7 +60,7 @@ export default function AcceptSheet({
         () => api.prepareAccept(linkId, order.orderId),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not accept the order. Try again.");
+      setError(describeProtectedError(err, { role: "seller", action: "accept" }));
       setStep("ready");
       return;
     }
@@ -85,7 +87,7 @@ export default function AcceptSheet({
               <CheckIcon />
             </span>
             <h2 id={headingId}>Accepted</h2>
-            <p className="card__hint">Releases on {releaseEstimate}.</p>
+            <p className="card__hint">You can collect the money from {releaseEstimate}, or sooner if the buyer confirms.</p>
             <button type="button" className="btn btn--primary btn--block" onClick={onClose}>
               Done
             </button>
@@ -93,7 +95,7 @@ export default function AcceptSheet({
         ) : (
           <>
             <h2 id={headingId}>Accept this order</h2>
-            <p className="amount-hero mono">{amount} USDC</p>
+            <p className="amount-hero mono">{formatAmount(amount)} USDC</p>
             {step === "waiting" ? (
               <p className="card__hint" role="status">
                 Waiting for the network
@@ -101,8 +103,8 @@ export default function AcceptSheet({
             ) : (
               <>
                 <p className="card__hint">
-                  Accepting tells the buyer you will deliver. The money is released to you on {releaseEstimate}, or
-                  earlier if the buyer confirms. Until then you can still refund it.
+                  Accepting tells the buyer you will deliver. You can collect the money from {releaseEstimate}, or
+                  sooner if the buyer confirms. Until then you can still refund it.
                 </p>
                 <Countdown
                   deadline={order.acceptDeadline}

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
   byUrgency,
@@ -10,6 +11,7 @@ import {
   type ProtectedFilter,
   type ProtectedOrderRowState,
 } from "../../../lib/dashboard-metrics";
+import { formatAmount } from "../../../lib/format-amount";
 import { Countdown } from "../Countdown";
 
 export interface ProtectedOrderListItem {
@@ -34,9 +36,9 @@ export interface ProtectedOrdersViewProps {
   orders: ReadonlyArray<ProtectedOrderListItem>;
   /** Current ledger time in unix seconds. */
   nowSecs: number;
-  onAccept?: (orderId: string) => void;
-  onRefund?: (orderId: string) => void;
-  onRelease?: (orderId: string) => void;
+  onAccept?: (order: ProtectedOrderListItem) => void;
+  onRefund?: (order: ProtectedOrderListItem) => void;
+  onRelease?: (order: ProtectedOrderListItem) => void;
 }
 
 function badgeClass(state: ProtectedOrderRowState): string {
@@ -72,7 +74,7 @@ export function ProtectedOrdersView({
       <div className="page-head">
         <div>
           <h1 className="page-title">Protected payments</h1>
-          <p className="page-sub">Payments held by the contract until you accept them.</p>
+          <p className="page-sub">The contract holds each payment. Accept it in time, then collect it.</p>
         </div>
       </div>
 
@@ -95,70 +97,72 @@ export function ProtectedOrdersView({
             No protected orders match this filter.
           </p>
         ) : (
-          <div className="plist">
+          <ul className="plist plist--orders">
             {visible.map((order) => {
               const asset = order.assetCode ?? "USDC";
+              const open = order.state === "held" || order.state === "accepted";
+              const missed = nowSecs > order.acceptDeadline;
               const canRelease =
                 order.state === "accepted" &&
                 typeof order.releaseAt === "number" &&
                 nowSecs >= order.releaseAt;
               return (
-                <div key={order.orderId} className="prow">
-                  <div>
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                      <strong>{order.title}</strong>
-                      <span className={badgeClass(order.state)}>
-                        {PROTECTED_FILTER_LABEL[order.state]}
+                <li key={order.orderId} className="prow">
+                  <div className="prow__main">
+                    <Link href={`/links/${order.linkId}`} className="prow__title">
+                      {order.title}
+                    </Link>
+                    {order.duplicate ? (
+                      <span className="prow__sub">
+                        This link was already paid. Refund this one, or the buyer can take it back after{" "}
+                        {formatDate(order.acceptDeadline)}.
                       </span>
-                      {order.duplicate && <span className="badge badge--wait">Duplicate payment</span>}
-                      {order.state === "held" && order.nearDeadline && (
-                        <span className="badge badge--wait">Deadline soon</span>
-                      )}
-                    </div>
-                    <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-                      {order.duplicate ? (
-                        <span>
-                          This link was already paid. Refund this one, or the buyer can take it back
-                          after {formatDate(order.acceptDeadline)}.
-                        </span>
-                      ) : order.state === "held" ? (
-                        <Countdown label="Accept within" deadline={order.acceptDeadline} elapsedWhen="after" />
-                      ) : order.state === "accepted" && order.releaseAt ? (
-                        <Countdown label="Releases in" deadline={order.releaseAt} elapsedWhen="at" />
-                      ) : order.closedAt ? (
-                        <span>Ended {formatDate(order.closedAt)}</span>
-                      ) : null}
-                    </div>
+                    ) : order.state === "held" ? (
+                      <Countdown label="Accept within" deadline={order.acceptDeadline} elapsedWhen="after" />
+                    ) : order.state === "accepted" && order.releaseAt && !canRelease ? (
+                      <Countdown label="Collect in" deadline={order.releaseAt} elapsedWhen="at" />
+                    ) : order.closedAt ? (
+                      <span className="prow__sub">Ended {formatDate(order.closedAt)}</span>
+                    ) : null}
                   </div>
-                  <div style={{ textAlign: "right" }}>
-                    <div className="mono">
-                      {order.amount} {asset}
-                    </div>
-                    <div className="muted mono" style={{ fontSize: 12 }}>
-                      Remaining: {order.remaining} {asset}
-                    </div>
-                    <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", marginTop: 6 }}>
-                      {order.state === "held" && !order.duplicate && onAccept && (
-                        <button type="button" className="btn btn--primary btn--sm" onClick={() => onAccept(order.orderId)}>
-                          Accept
-                        </button>
-                      )}
-                      {(order.state === "held" || order.state === "accepted") && onRefund && (
-                        <button type="button" className="btn btn--ghost btn--sm" onClick={() => onRefund(order.orderId)}>
-                          Refund
-                        </button>
-                      )}
-                      {canRelease && onRelease && (
-                        <button type="button" className="btn btn--primary btn--sm" onClick={() => onRelease(order.orderId)}>
-                          Release to me
-                        </button>
-                      )}
-                    </div>
+                  <div className="prow__amount mono">
+                    <span className="prow__amt">
+                      {formatAmount(order.amount)} {asset}
+                    </span>
+                    {open && order.remaining !== order.amount && (
+                      <span className="prow__fiat">
+                        {formatAmount(order.remaining)} {asset} left
+                      </span>
+                    )}
                   </div>
-                </div>
+                  <div className="prow__status">
+                    <span className={badgeClass(order.state)}>{PROTECTED_FILTER_LABEL[order.state]}</span>
+                    {order.duplicate && <span className="badge badge--wait">Duplicate payment</span>}
+                    {order.state === "held" && order.nearDeadline && (
+                      <span className="badge badge--wait">Deadline soon</span>
+                    )}
+                  </div>
+                  <div className="prow__actions">
+                    {open && onRefund && (
+                      <button type="button" className="btn btn--ghost btn--sm" onClick={() => onRefund(order)}>
+                        Refund
+                      </button>
+                    )}
+                    {order.state === "held" && !order.duplicate && !missed && onAccept && (
+                      <button type="button" className="btn btn--primary btn--sm" onClick={() => onAccept(order)}>
+                        Accept
+                      </button>
+                    )}
+                    {canRelease && onRelease && (
+                      <button type="button" className="btn btn--primary btn--sm" onClick={() => onRelease(order)}>
+                        Collect
+                      </button>
+                    )}
+                  </div>
+                </li>
               );
             })}
-          </div>
+          </ul>
         )}
       </div>
     </div>

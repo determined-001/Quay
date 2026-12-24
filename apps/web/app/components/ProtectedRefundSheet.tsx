@@ -6,6 +6,7 @@ import { api, type ProtectionView } from "../../lib/api";
 import { formatDeadline } from "../../lib/deadline-format";
 import { explorerUrl } from "../../lib/explorer";
 import { signAndSubmit, waitForOrder } from "../../lib/protected-actions";
+import { describeProtectedError } from "../../lib/protected-errors";
 import { connectWallet } from "../../lib/wallet";
 import { CheckIcon, CloseIcon } from "./dashboard/icons";
 import { useFocusTrap } from "./useFocusTrap";
@@ -78,7 +79,7 @@ export default function ProtectedRefundSheet({
       );
       hash = sent.txHash;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not refund. Try again.");
+      setError(describeProtectedError(err, { role: "seller", action: "refund", remaining: order.remaining }));
       setStep("ready");
       return;
     }
@@ -161,7 +162,7 @@ export default function ProtectedRefundSheet({
               <p className="card__hint">
                 A full refund ends the order.
                 {mode === "part" && valid
-                  ? ` A part refund leaves ${rest(order.remaining, amount)} USDC to be released to you on ${formatDeadline(order.releaseAt)}.`
+                  ? ` A part refund leaves ${rest(order.remaining, amount)} USDC for you to collect from ${formatDeadline(order.releaseAt)}.`
                   : ""}
               </p>
             )}

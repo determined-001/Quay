@@ -45,7 +45,7 @@ export function ProtectedTotalsCard({ enabled, totals, onSelectFilter }: Protect
           onClick={() => onSelectFilter?.("accepted")}
         >
           <span className="figure figure--md mono">{totals.acceptedAmount} USDC</span>
-          <span className="muted">Accepted, to be released to you</span>
+          <span className="muted">Accepted, for you to collect</span>
           {totals.soonestReleaseAt !== null && (
             <span className="muted" style={{ fontSize: 12 }}>
               next on {formatDate(totals.soonestReleaseAt)}
