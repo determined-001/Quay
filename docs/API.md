@@ -1641,6 +1641,27 @@ The signed-in seller's own choices. Session only: an API key gets `403 forbidden
 `showTransactions` decides whether the public seller record lists each transaction.
 `PUT` takes the same body and returns it; anything else is `400 invalid_body`.
 
+## `/seller/alerts`
+
+Where the signed-in seller's email alerts go. Session only. Every route is
+`501 alerts_disabled` unless the operator sets `RESEND_API_KEY` and `ALERT_EMAIL_FROM`.
+
+| Route | Body | Does |
+| --- | --- | --- |
+| `GET /seller/alerts` | | Returns `{ email, pendingEmail }`, each an address or `null` |
+| `PUT /seller/alerts` | `{ email }` | Sends a 6-digit code to the address, which waits as `pendingEmail` |
+| `POST /seller/alerts/confirm` | `{ code }` | Makes the waiting address the one alerts go to |
+| `DELETE /seller/alerts` | | Stops alerts and forgets the address |
+
+An address is sent nothing but its code until the code is typed back. A code works for 15
+minutes and 5 tries. Errors: `400 invalid_email`, `400 wrong_code`, `410 code_expired`,
+`429 too_many_codes` (5 an hour per seller, 5 a day per address), `502 send_failed`.
+
+Alerts are sent for a new protected order, an accept deadline that is near, a refund, an order the
+buyer took back, and money that reached the seller (protected or not). They are best effort: a
+failed one is logged after 3 tries and never affects the payment. Use webhooks where every event
+must arrive.
+
 ## Protected-order webhooks
 
 Sent only when `PROTECTED_PAYMENTS_ENABLED` is on, and only for orders that
@@ -3262,6 +3283,8 @@ and `Cache-Control: no-store`. Timestamps are ISO 8601 strings.
   `KYC_ENCRYPTION_KEY`, because that is where the encrypted stores live.
   Every other section is always present; an empty array means nothing is held.
 - `payoutFields` is `null` until the seller has saved payout details.
+- `alerts` holds the address email alerts go to and one still waiting for its code. It is left out
+  where email alerts are off.
 - `piiAccess` is the seller's own entries from the PII access log (newest
   first, capped like the other lists): who read their identity data, when, and
   which field names. Never values. Omitted when the audit log is not configured.

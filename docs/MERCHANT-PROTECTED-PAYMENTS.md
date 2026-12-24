@@ -25,7 +25,8 @@ instant digital goods, repeat customers or anything over the cap: a normal payme
 ## Deadlines
 
 If you miss the accept deadline the buyer can reclaim the money, and your seller record shows a
-reclaim. You will get a warning before the deadline.
+reclaim. Turn on email alerts in Settings, where your Quay offers them, to hear about new orders and
+get a warning before the deadline.
 
 ## Your seller record
 
