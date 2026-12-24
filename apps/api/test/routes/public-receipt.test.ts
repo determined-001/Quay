@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Hono } from "hono";
 import { publicRoutes } from "../../src/routes/public";
+import { applyProtectEvent, type ProtectedOrder, type ProtectEvent } from "@checkout/core";
+import { DrizzleProtectedOrderRepository } from "../../src/repos/index";
 import { createTestContainer, type TestContainer } from "../setup";
 
 // ---------------------------------------------------------------------------
@@ -111,5 +113,94 @@ describe("GET /r/:reference", () => {
 
     const res = await app.request(`/r/${link.reference}`);
     expect(res.status).toBe(404);
+  });
+});
+
+describe("GET /r/:reference for a protected payment", () => {
+  const USDC = { code: "USDC", issuer: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5" };
+  const PAID_AT = 1_700_000_000;
+  const base = { contractId: "CPROTECT", ledger: 5, buyer: "GBUYERWALLET" };
+
+  /** A protected link with these events applied to one order. Returns the raw receipt response. */
+  async function receiptAfter(orderId: string, steps: Array<Partial<ProtectEvent> & { kind: ProtectEvent["kind"] }>) {
+    const orders = new DrizzleProtectedOrderRepository(container.db);
+    const { seller } = container;
+    const link = await container.links.create({
+      id: `lnk_${orderId}`,
+      reference: `pl_${orderId}`,
+      sellerId: seller.id,
+      destination: seller.wallet,
+      muxedId: null,
+      title: "Leather sandals",
+      amount: "5",
+      asset: USDC,
+      expiresAt: null,
+      protection: { acceptSecs: 60, releaseSecs: 60 },
+    });
+    let order: ProtectedOrder | null = null;
+    for (const [i, step] of steps.entries()) {
+      const event = {
+        ...base,
+        id: `${orderId}-${i}`,
+        orderId,
+        seller: seller.wallet,
+        txHash: `${orderId}-tx${i}`,
+        closedAt: (PAID_AT + i * 10) * 1000,
+        ...step,
+      } as ProtectEvent;
+      const applied = applyProtectEvent(order, event, USDC);
+      if (applied.kind !== "applied") throw new Error(JSON.stringify(applied));
+      order = applied.order;
+      await orders.applyEvent(event, order);
+    }
+    if (order) await orders.setLink(orderId, link.id, false);
+    const withOrders = new Hono().route("/r", publicRoutes({ ...container, protectedOrders: orders }));
+    return withOrders.request(`/r/${link.reference}`);
+  }
+  const paid = { kind: "paid" as const, amount: "5", remaining: "5", acceptDeadline: PAID_AT + 60 };
+
+  it("is there while the contract holds the money, and never names the buyer's wallet", async () => {
+    const res = await receiptAfter("held1", [paid]);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain("GBUYERWALLET");
+    const body = JSON.parse(text);
+    expect(body.payer).toBeNull();
+    expect(body.orders).toEqual([
+      {
+        orderId: "held1",
+        contractId: "CPROTECT",
+        state: "held",
+        amount: "5",
+        held: "5",
+        returned: "0",
+        released: "0",
+        paidAt: PAID_AT * 1000,
+        acceptDeadline: (PAID_AT + 60) * 1000,
+        releaseAt: null,
+        events: [{ kind: "paid", amount: "5", txHash: "held1-tx0", at: PAID_AT * 1000 }],
+      },
+    ]);
+  });
+
+  it("accounts for every part of the money after a part refund and a release", async () => {
+    const res = await receiptAfter("done1", [
+      paid,
+      { kind: "accepted", amount: "0", remaining: "5", releaseAt: PAID_AT + 70 },
+      { kind: "refunded", amount: "2", remaining: "3" },
+      { kind: "confirmed", amount: "3", remaining: "0" },
+    ]);
+    const { orders } = (await res.json()) as { orders: Array<Record<string, any>> };
+    expect(orders[0]).toMatchObject({ state: "released", held: "0", returned: "2", released: "3" });
+    expect(orders[0]!.events.map((e: { kind: string }) => e.kind)).toEqual([
+      "paid",
+      "accepted",
+      "refunded",
+      "confirmed",
+    ]);
+  });
+
+  it("404s a protected link nobody has paid", async () => {
+    expect((await receiptAfter("none1", [])).status).toBe(404);
   });
 });

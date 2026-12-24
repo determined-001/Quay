@@ -1,25 +1,27 @@
 "use client";
 
-export function ReceiptClient() {
-  function handlePrint() {
-    window.print();
-  }
+import { useState } from "react";
 
-  async function handleCopy() {
+export function ReceiptClient() {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
     try {
       await navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
     } catch {
-      // fallback
+      // No clipboard access: the address bar still has the link.
     }
   }
 
   return (
     <div className="receipt-actions">
-      <button className="btn btn--ghost" onClick={handlePrint}>
-        🖨️ Print receipt
+      <button type="button" className="btn btn--ghost" onClick={() => window.print()}>
+        Print or save as PDF
       </button>
-      <button className="btn" onClick={handleCopy}>
-        📋 Copy receipt link
+      <button type="button" className="btn btn--ghost" onClick={() => void copy()}>
+        {copied ? "Copied" : "Copy link"}
       </button>
     </div>
   );

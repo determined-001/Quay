@@ -1,16 +1,17 @@
-import { api, type PublicReceipt } from "../../../lib/api";
+import type { Metadata } from "next";
+import Logo from "../../components/Logo";
+import { LocalTime } from "../../components/LocalTime";
+import NetworkChip from "../../components/NetworkChip";
+import { PublicErrorPanel } from "../../components/PublicErrorPanel";
+import ThemeToggle from "../../components/ThemeToggle";
+import { api, CheckoutError, type PublicReceipt } from "../../../lib/api";
 import { addressUrl, explorerUrl, networkLabel } from "../../../lib/explorer";
+import { formatAmount } from "../../../lib/format-amount";
+import { ProtectedReceipt } from "./ProtectedReceipt";
 import { ReceiptClient } from "./ReceiptClient";
 
-function formatDate(ts: number): string {
-  return new Date(ts).toLocaleString(undefined, {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+/** Whoever has the link can read it, but it is one person's purchase: keep it out of search. */
+export const metadata: Metadata = { title: "Receipt", robots: { index: false, follow: false } };
 
 export default async function ReceiptPage({ params }: { params: Promise<{ reference: string }> }) {
   const { reference } = await params;
@@ -18,51 +19,86 @@ export default async function ReceiptPage({ params }: { params: Promise<{ refere
   let receipt: PublicReceipt;
   try {
     receipt = await api.getReceipt(reference);
-  } catch {
-    return (
-      <main className="shell shell--narrow" style={{ textAlign: "center", paddingTop: 80 }}>
-        <div className="panel">
-          <h2 style={{ fontSize: 18, marginBottom: 8, color: "var(--text)" }}>Receipt not found</h2>
-          <p className="muted">No payment found for this reference. The link may still be awaiting payment, or the reference is incorrect.</p>
-        </div>
-      </main>
+  } catch (err) {
+    const missing = err instanceof CheckoutError && (err.code === "not_found" || err.status === 404);
+    return missing ? (
+      <PublicErrorPanel
+        title="Receipt not found"
+        message="Nobody has paid this link yet, or the reference is wrong."
+        refreshHref={`/r/${encodeURIComponent(reference)}`}
+      />
+    ) : (
+      <PublicErrorPanel
+        isUnreachable
+        title="Unable to load this receipt"
+        refreshHref={`/r/${encodeURIComponent(reference)}`}
+      />
     );
   }
 
+  const { asset } = receipt;
+  const orders = receipt.orders ?? [];
+  const now = Date.now();
+
   return (
     <main className="shell shell--receipt">
-      {/* Print header */}
-      <div className="receipt-print-header">
-        <h1>Payment Receipt</h1>
-        <p className="muted">Stellar Checkout · {formatDate(receipt.createdAt)}</p>
-      </div>
+      <header className="masthead">
+        <Logo />
+        <span className="masthead__right">
+          <NetworkChip />
+          <ThemeToggle />
+        </span>
+      </header>
 
-      <section className="panel receipt">
-        {/* Merchant title — never KYC or payout details */}
-        <div className="receipt-merchant">
-          <span className="receipt-icon" aria-hidden>🛒</span>
-          <span>{receipt.title}</span>
+      <article className="panel receipt">
+        <h1 className="receipt-kind">{orders.length ? "Receipt for a protected payment" : "Receipt"}</h1>
+        {/* The link's title only: never KYC or payout details. */}
+        <p className="receipt-merchant">{receipt.title}</p>
+        <div className="amount-hero receipt-hero">
+          {formatAmount(orders[0]?.amount ?? receipt.paidAmount ?? receipt.amount)}
+          <span className="asset">{asset.code}</span>
         </div>
 
         <div className="receipt-divider" />
 
-        <div className="receipt-row">
-          <span className="receipt-label">Amount paid</span>
-          <span className="receipt-value mono">{receipt.paidAmount ?? receipt.amount} {receipt.asset.code}</span>
-        </div>
-
-        {receipt.paidWith && receipt.paidWith.length > 0 && receipt.paidWith.map((item, index) => (
-          <div className="receipt-row" key={index}>
-            <span className="receipt-label">Paid with</span>
-            <span className="receipt-value mono">{item.amount} {item.asset.code}</span>
-          </div>
-        ))}
+        {orders.length ? (
+          orders.map((order, index) => (
+            <ProtectedReceipt
+              key={order.orderId}
+              order={order}
+              asset={asset.code}
+              heading={orders.length > 1 ? `Payment ${index + 1} of ${orders.length}` : undefined}
+              now={now}
+            />
+          ))
+        ) : (
+          <>
+            <div className="receipt-row">
+              <span className="receipt-label">Status</span>
+              <span className="pill pill--paid">Paid</span>
+            </div>
+            <div className="receipt-row">
+              <span className="receipt-label">Amount paid</span>
+              <span className="receipt-value mono">
+                {receipt.paidAmount ?? receipt.amount} {asset.code}
+              </span>
+            </div>
+            {receipt.paidWith?.map((item, index) => (
+              <div className="receipt-row" key={index}>
+                <span className="receipt-label">Paid with</span>
+                <span className="receipt-value mono">
+                  {item.amount} {item.asset.code}
+                </span>
+              </div>
+            ))}
+          </>
+        )}
 
         {/* What the buyer got back (issue 5.45): confirmed refunds only. */}
         {receipt.refunds?.map((refund, index) => (
           <div className="receipt-row" key={`refund-${index}`}>
             <span className="receipt-label">
-              Refunded {refund.amount} {receipt.asset.code}
+              Refunded {refund.amount} {asset.code}
             </span>
             {refund.txHash && (
               <a
@@ -72,7 +108,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ refere
                 className="mono explorer-link"
                 aria-label={`Refund transaction ${refund.txHash}`}
               >
-                {refund.txHash.slice(0, 12)}…{refund.txHash.slice(-8)}
+                {refund.txHash.slice(0, 6)}…{refund.txHash.slice(-6)}
               </a>
             )}
           </div>
@@ -82,38 +118,12 @@ export default async function ReceiptPage({ params }: { params: Promise<{ refere
           <div className="receipt-row">
             <span className="receipt-label">Total refunded</span>
             <span className="receipt-value mono">
-              {receipt.refundedAmount} {receipt.asset.code}
+              {receipt.refundedAmount} {asset.code}
             </span>
           </div>
         )}
 
-        <div className="receipt-row">
-          <span className="receipt-label">Status</span>
-          <span className={`pill pill--${receipt.status}`}>
-            {receipt.status === "paid" ? "Confirmed" : receipt.status.replace("offramp_", "Off-ramp ")}
-          </span>
-        </div>
-
-        <div className="receipt-row">
-          <span className="receipt-label">Reference</span>
-          <span className="receipt-value mono">{receipt.reference}</span>
-        </div>
-
-        {receipt.txHash && (
-          <div className="receipt-row">
-            <span className="receipt-label">Transaction</span>
-            <a
-              href={explorerUrl(receipt.txHash)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mono explorer-link"
-            >
-              {receipt.txHash.slice(0, 12)}…{receipt.txHash.slice(-8)}
-            </a>
-          </div>
-        )}
-
-        {receipt.payer && (
+        {orders.length === 0 && receipt.payer && (
           <div className="receipt-row">
             <span className="receipt-label">From</span>
             <a
@@ -122,25 +132,44 @@ export default async function ReceiptPage({ params }: { params: Promise<{ refere
               rel="noopener noreferrer"
               className="mono explorer-link"
             >
-              {receipt.payer.slice(0, 8)}…{receipt.payer.slice(-6)}
+              {receipt.payer.slice(0, 6)}…{receipt.payer.slice(-6)}
+            </a>
+          </div>
+        )}
+
+        {orders.length === 0 && receipt.txHash && (
+          <div className="receipt-row">
+            <span className="receipt-label">Transaction</span>
+            <a
+              href={explorerUrl(receipt.txHash)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mono explorer-link"
+            >
+              {receipt.txHash.slice(0, 6)}…{receipt.txHash.slice(-6)}
             </a>
           </div>
         )}
 
         <div className="receipt-divider" />
 
-        <div className="receipt-footer-meta">
-          <span className="muted">Settled on Stellar {networkLabel()}</span>
-          <span className="muted">{formatDate(receipt.updatedAt)}</span>
+        <div className="receipt-row">
+          <span className="receipt-label">Reference</span>
+          <span className="receipt-value mono">{receipt.reference}</span>
         </div>
-      </section>
+        <div className="receipt-row">
+          <span className="receipt-label">Paid on</span>
+          <span className="receipt-value">
+            <LocalTime ms={orders[0]?.paidAt ?? receipt.paidAt ?? receipt.updatedAt} />
+          </span>
+        </div>
+        <div className="receipt-row">
+          <span className="receipt-label">Network</span>
+          <span className="receipt-value">Stellar {networkLabel()}</span>
+        </div>
+      </article>
 
-      {/* Actions */}
       <ReceiptClient />
-
-      <footer className="receipt-footer">
-        <p className="muted">Powered by Quay — Non-custodial stablecoin checkout on Stellar</p>
-      </footer>
     </main>
   );
 }

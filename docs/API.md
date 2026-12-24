@@ -762,8 +762,9 @@ only what is safe to hand a stranger holding the link. It never includes
 `offrampFeeAmount`, `offrampNetTargetAmount`) — a buyer must not learn the
 seller's realized FX rate or anchor fees.
 
-Only settled links resolve (`paid`, `offramp_pending`, `offramp_settled`, `offramp_failed`).
-An `active`, `underpaid`, `expired` or `cancelled` link returns
+Only settled links resolve (`paid`, `offramp_pending`, `offramp_settled`, `offramp_failed`),
+plus any protected link that has been paid, whatever became of the money.
+Any other `active`, `underpaid`, `expired` or `cancelled` link returns
 `404`: an unpaid link is not a receipt.
 
 **200**
@@ -778,10 +779,21 @@ An `active`, `underpaid`, `expired` or `cancelled` link returns
   "payer": "G...",
   "paidAmount": "3",
   "paidWith": null,
+  "paidAt": 1786094898000,
+  "orders": [],
   "createdAt": 1786094880000,
   "updatedAt": 1786094898582
 }
 ```
+
+`paidAt` is when the money arrived, or `null` when no payment to the seller is recorded.
+
+`orders` holds the protected payments made on the link, oldest first, and is empty for an
+ordinary link. Each has `orderId`, `contractId`, `state`, `amount`, `held` (still in the
+contract), `returned` (refunded or taken back), `released` (paid to the seller), `paidAt`,
+`acceptDeadline`, `releaseAt`, and `events`: every step with its `kind`, `amount`, `txHash`
+and time `at`. Times are epoch ms. `payer` is `null` on a protected link, so a receipt
+never ties a wallet to a purchase, though each transaction still shows it on the ledger.
 
 `paidWith` is the buyer's side of the payment: for each path payment on the
 link, the asset and amount the buyer actually spent to deliver `paidAmount` of
