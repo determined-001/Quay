@@ -30,13 +30,14 @@ import { PendingTransferModal } from "./TransferStep";
 import { useSellerWallet } from "./SessionGate";
 import Alerts from "./dashboard/Alerts";
 import CashOutView from "./dashboard/CashOutView";
-import { INVOICES_ENABLED, OFFRAMP_CURRENCY, OFFRAMP_ENABLED, OFFRAMP_IS_MOCK, REFUNDS_ENABLED } from "./dashboard/config";
+import { INVOICES_ENABLED, OFFRAMP_CURRENCY, OFFRAMP_ENABLED, OFFRAMP_IS_MOCK, PROTECTED_PAYMENTS_ENABLED, REFUNDS_ENABLED } from "./dashboard/config";
 import CreateLinkSheet, { type NewLink } from "./dashboard/CreateLinkSheet";
 import DevelopersView from "./dashboard/DevelopersView";
 import HomeView from "./dashboard/HomeView";
 import InvoiceSheet, { InvoiceSheetError } from "./dashboard/InvoiceSheet";
 import InvoicesView from "./dashboard/InvoicesView";
 import PaymentsView from "./dashboard/PaymentsView";
+import { ProtectedOrdersView, type ProtectedOrderListItem } from "./dashboard/ProtectedOrdersView";
 import SettingsView from "./dashboard/SettingsView";
 import Shell, { type View } from "./dashboard/Shell";
 
@@ -45,6 +46,7 @@ import Shell, { type View } from "./dashboard/Shell";
 const VIEWS: readonly View[] = [
   "home",
   "payments",
+  ...(PROTECTED_PAYMENTS_ENABLED ? (["protected"] as const) : []),
   ...(INVOICES_ENABLED ? (["invoices"] as const) : []),
   "cashout",
   "settings",
@@ -477,6 +479,47 @@ export default function Dashboard() {
             alerts={alerts}
             onCreate={() => setCreateOpen(true)}
             {...rowActions}
+          />
+        )}
+
+        {PROTECTED_PAYMENTS_ENABLED && view === "protected" && (
+          <ProtectedOrdersView
+            orders={links.flatMap((l): ProtectedOrderListItem[] => {
+              const p = (l as unknown as {
+                protection?: {
+                  orders?: Array<{
+                    orderId: string;
+                    state: ProtectedOrderListItem["state"];
+                    amount: string;
+                    remaining: string;
+                    acceptDeadline: number;
+                    releaseAt?: number | null;
+                    duplicate?: boolean;
+                  }>;
+                } | null;
+                protectionWarnings?: Array<{ orderId: string }>;
+              }).protection;
+              const warnings = new Set(
+                ((l as unknown as { protectionWarnings?: Array<{ orderId: string }> }).protectionWarnings ?? []).map(
+                  (w) => w.orderId,
+                ),
+              );
+              if (!p?.orders?.length) return [];
+              return p.orders.map((o) => ({
+                orderId: o.orderId,
+                linkId: l.id,
+                title: l.title || l.id,
+                amount: o.amount,
+                remaining: o.remaining,
+                assetCode: l.asset.code,
+                state: o.state,
+                acceptDeadline: Math.floor(o.acceptDeadline / 1000),
+                releaseAt: typeof o.releaseAt === "number" ? Math.floor(o.releaseAt / 1000) : null,
+                duplicate: o.duplicate,
+                nearDeadline: warnings.has(o.orderId),
+              }));
+            })}
+            nowSecs={Math.floor(now / 1000)}
           />
         )}
 

@@ -47,3 +47,7 @@ export const CASH_OUT_LABEL = OFFRAMP_IS_MOCK
 
 export const INVOICES_ENABLED = process.env.NEXT_PUBLIC_INVOICES_ENABLED === "true";
 
+export const PROTECTED_PAYMENTS_ENABLED =
+  process.env.NEXT_PUBLIC_PROTECTED_PAYMENTS_ENABLED === "1" ||
+  process.env.NEXT_PUBLIC_PROTECTED_PAYMENTS_ENABLED === "true";
+
