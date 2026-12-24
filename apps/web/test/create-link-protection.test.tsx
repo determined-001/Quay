@@ -90,4 +90,26 @@ describe("create-link protection option", () => {
       protection: { acceptSecs: 86_400, releaseSecs: 3 * 86_400 },
     });
   });
+
+  it("offers windows of minutes on testnet only, and never picks one by default", async () => {
+    vi.stubEnv("NEXT_PUBLIC_PROTECTED_PAYMENTS_ENABLED", "true");
+    const day = 86_400;
+    vi.spyOn(api, "getProtectConfig").mockResolvedValue({
+      ...config,
+      acceptSecs: { min: 60, max: 7 * day },
+      releaseSecs: { min: 60, max: 14 * day },
+    });
+    await open();
+    act(() => el<HTMLInputElement>('input[type="checkbox"]').click());
+    const options = () => [...el("#nl-accept").querySelectorAll("option")].map((o) => o.textContent);
+    expect(options()).toEqual(["1 minute", "10 minutes", "1 day", "3 days", "7 days"]);
+    expect(el<HTMLSelectElement>("#nl-accept").value).toBe(String(day));
+
+    act(() => root.unmount());
+    root = createRoot(container);
+    vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", "public");
+    await open();
+    act(() => el<HTMLInputElement>('input[type="checkbox"]').click());
+    expect(options()).toEqual(["1 day", "3 days", "7 days"]);
+  });
 });

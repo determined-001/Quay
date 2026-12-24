@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { api, type PaymentLink, type ProtectConfig } from "../../../lib/api";
+import { formatWindow } from "../../../lib/deadline-format";
+import { stellarNetwork } from "../../../lib/explorer";
 import { protectedPaymentsEnabled } from "../../../lib/protected-payments";
 import { CheckIcon, CloseIcon, CopyIcon, ExternalIcon } from "./icons";
 import { useFocusTrap } from "../useFocusTrap";
@@ -15,12 +17,16 @@ export interface NewLink {
 }
 
 const DAY = 86_400;
-const ACCEPT_DAYS = [1, 3, 7];
-const RELEASE_DAYS = [3, 7, 14];
+const ACCEPT_WINDOWS = [DAY, 3 * DAY, 7 * DAY];
+const RELEASE_WINDOWS = [3 * DAY, 7 * DAY, 14 * DAY];
+/** Short enough to watch a whole order play out. Never offered where the money is real. */
+const TEST_WINDOWS = [60, 600];
 
-const days = (n: number) => (n === 1 ? "1 day" : `${n} days`);
 const within = (presets: number[], range: { min: number; max: number }) =>
-  presets.filter((d) => d * DAY >= range.min && d * DAY <= range.max);
+  (stellarNetwork() === "testnet" ? [...TEST_WINDOWS, ...presets] : presets).filter(
+    (secs) => secs >= range.min && secs <= range.max,
+  );
+const preselected = (choices: number[]) => choices.find((secs) => secs >= DAY) ?? choices[0] ?? 0;
 
 /**
  * A small dialog for making a payment link, so the dashboard does not carry a
@@ -46,8 +52,8 @@ export default function CreateLinkSheet({
   const [copied, setCopied] = useState(false);
   const [config, setConfig] = useState<ProtectConfig | null>(null);
   const [protect, setProtect] = useState(false);
-  const [acceptDays, setAcceptDays] = useState(0);
-  const [releaseDays, setReleaseDays] = useState(0);
+  const [acceptSecs, setAcceptSecs] = useState(0);
+  const [releaseSecs, setReleaseSecs] = useState(0);
 
   // No config, no option: the bounds are the contract's and are never guessed.
   useEffect(() => {
@@ -57,8 +63,8 @@ export default function CreateLinkSheet({
       (c) => {
         if (!live) return;
         setConfig(c);
-        setAcceptDays(within(ACCEPT_DAYS, c.acceptSecs)[0] ?? 0);
-        setReleaseDays(within(RELEASE_DAYS, c.releaseSecs)[0] ?? 0);
+        setAcceptSecs(preselected(within(ACCEPT_WINDOWS, c.acceptSecs)));
+        setReleaseSecs(preselected(within(RELEASE_WINDOWS, c.releaseSecs)));
       },
       () => {},
     );
@@ -67,8 +73,8 @@ export default function CreateLinkSheet({
     };
   }, []);
 
-  const acceptChoices = config ? within(ACCEPT_DAYS, config.acceptSecs) : [];
-  const releaseChoices = config ? within(RELEASE_DAYS, config.releaseSecs) : [];
+  const acceptChoices = config ? within(ACCEPT_WINDOWS, config.acceptSecs) : [];
+  const releaseChoices = config ? within(RELEASE_WINDOWS, config.releaseSecs) : [];
   const canProtect = config !== null && acceptChoices.length > 0 && releaseChoices.length > 0;
   const protecting = canProtect && protect;
 
@@ -95,7 +101,7 @@ export default function CreateLinkSheet({
           title: title.trim(),
           amount: amount.trim(),
           assetCode: protecting ? "USDC" : assetCode,
-          ...(protecting ? { protection: { acceptSecs: acceptDays * DAY, releaseSecs: releaseDays * DAY } } : {}),
+          ...(protecting ? { protection: { acceptSecs, releaseSecs } } : {}),
         }),
       );
     } catch (err) {
@@ -185,17 +191,17 @@ export default function CreateLinkSheet({
                     <div className="row">
                       <div className="field">
                         <label htmlFor="nl-accept">Accept within</label>
-                        <select id="nl-accept" value={acceptDays} onChange={(e) => setAcceptDays(Number(e.target.value))}>
+                        <select id="nl-accept" value={acceptSecs} onChange={(e) => setAcceptSecs(Number(e.target.value))}>
                           {acceptChoices.map((d) => (
-                            <option key={d} value={d}>{days(d)}</option>
+                            <option key={d} value={d}>{formatWindow(d)}</option>
                           ))}
                         </select>
                       </div>
                       <div className="field">
-                        <label htmlFor="nl-release">Release to me after</label>
-                        <select id="nl-release" value={releaseDays} onChange={(e) => setReleaseDays(Number(e.target.value))}>
+                        <label htmlFor="nl-release">I can collect after</label>
+                        <select id="nl-release" value={releaseSecs} onChange={(e) => setReleaseSecs(Number(e.target.value))}>
                           {releaseChoices.map((d) => (
-                            <option key={d} value={d}>{days(d)}</option>
+                            <option key={d} value={d}>{formatWindow(d)}</option>
                           ))}
                         </select>
                       </div>
@@ -223,7 +229,7 @@ export default function CreateLinkSheet({
             <h2 id={headingId}>Your link is ready</h2>
             <p className="card__hint">
               {created.protection
-                ? `The buyer's payment is held by a contract, not by Quay or you. Accept the order within ${days(created.protection.acceptSecs / DAY)} or the buyer can take it back.`
+                ? `The buyer's payment is held by a contract, not by Quay or you. Accept the order within ${formatWindow(created.protection.acceptSecs)} or the buyer can take it back.`
                 : "Send this to your customer. You will see the payment on Home as soon as it arrives."}
             </p>
 
