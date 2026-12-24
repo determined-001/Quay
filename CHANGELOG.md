@@ -110,6 +110,9 @@ docs:check-env-docs` keeps it in step with the code.
   Protected view. On testnet the create form also offers windows of 1 and 10
   minutes. A protected link no longer shows the plain QR code, which would have
   paid the seller directly.
+- **The embedded checkout reports protected payments.** `quay:paid` now fires when
+  the contract holds the money and carries `protection` (order id, state and accept
+  deadline). Held is not settled: accept the order before the deadline.
 - The Stellar package now detects protected-payment event cursors older than
   the RPC retention window, records the missing ledger range, and can replay
   archived contract events with the beta `queryEvents` method. It never skips

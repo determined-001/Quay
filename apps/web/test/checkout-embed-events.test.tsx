@@ -144,6 +144,60 @@ describe("CheckoutClient embed postMessage events (issue 7.22)", () => {
     expect(parentPostMessageSpy).toHaveBeenCalledTimes(1);
   });
 
+  function withOrders(orders: { orderId: string; state: string }[], status: PaymentLink["status"] = "active") {
+    const initial = makeInitial(status);
+    Object.assign(initial.link, {
+      protection: {
+        contractId: "CCJ7XUJWIJT6EV4OI67PFJKDIENBJB4WN3QVEHIHKRZQTWWOFACORFYF",
+        cap: null,
+        acceptSecs: 3600,
+        releaseSecs: 3600,
+        orders: orders.map((o) => ({
+          amount: "10.00",
+          remaining: "10.00",
+          acceptDeadline: 1_900_000_000_000,
+          releaseAt: null,
+          duplicate: false,
+          ...o,
+        })),
+      },
+    });
+    return initial;
+  }
+
+  it("says a protected payment is held, with the accept deadline, even once the link has expired", async () => {
+    const initial = withOrders(
+      [{ orderId: "aa".repeat(32), state: "reclaimed" }, { orderId: "bb".repeat(32), state: "held" }],
+      "expired",
+    );
+    getLinkSpy.mockResolvedValue({ link: initial.link, request: initial.request });
+    await act(async () => {
+      root!.render(<CheckoutClient initial={initial} embed={true} />);
+    });
+
+    expect(parentPostMessageSpy).toHaveBeenCalledTimes(1);
+    expect(parentPostMessageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "quay:paid",
+        protection: { orderId: "bb".repeat(32), state: "held", acceptDeadline: 1_900_000_000_000 },
+      }),
+      "https://merchant.example.com",
+    );
+  });
+
+  it("does not say paid when the buyer took the money back", async () => {
+    const initial = withOrders([{ orderId: "aa".repeat(32), state: "reclaimed" }]);
+    getLinkSpy.mockResolvedValue({ link: initial.link, request: initial.request });
+    await act(async () => {
+      root!.render(<CheckoutClient initial={initial} embed={true} />);
+    });
+
+    expect(parentPostMessageSpy).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "quay:paid" }),
+      expect.anything(),
+    );
+  });
+
   it("posts quay:paid when transitioning from active to settled via poll", async () => {
     const initial = makeInitial("active");
     const activeLink: PaymentLink = { ...initial.link, status: "active" };

@@ -6,7 +6,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { api, serverNow, type LinkWithRequest, type PaymentLink } from "../../lib/api";
 import { formatAmount } from "../../lib/format-amount";
 import { protectionOf } from "../../lib/protected-actions";
-import { ProtectedCheckout, type ProtectedCheckoutProps } from "./ProtectedCheckout";
+import { currentOrder, ProtectedCheckout, type ProtectedCheckoutProps } from "./ProtectedCheckout";
 import { AlertIcon, CheckIcon, ClockIcon, CloseIcon } from "./dashboard/icons";
 import WakingNotice from "./WakingNotice";
 
@@ -105,7 +105,13 @@ function resolveTargetOrigin(): string {
   return "*";
 }
 
-function postToParent(message: { type: string; linkId?: string; link?: unknown; error?: string }) {
+function postToParent(message: {
+  type: string;
+  linkId?: string;
+  link?: unknown;
+  protection?: { orderId: string; state: string; acceptDeadline: number };
+  error?: string;
+}) {
   if (typeof window === "undefined" || window.parent === window) return;
   const targetOrigin = resolveTargetOrigin();
   window.parent.postMessage(message, targetOrigin);
@@ -189,22 +195,18 @@ export default function CheckoutClient({
   // Post quay:paid to parent in embed mode (guarded to exactly once per link)
   useEffect(() => {
     if (!embed) return;
-    const protection = (
-      link as unknown as {
-        protection?: {
-          orders?: Array<{ orderId: string; state: string }>;
-        } | null;
-      }
-    ).protection;
-    const primaryOrder = protection?.orders?.[0];
-    const protectedPaid = Boolean(primaryOrder && (primaryOrder.state === "held" || primaryOrder.state === "accepted" || primaryOrder.state === "released"));
+    // For a protected link this means the contract holds the money, not that the seller has it.
+    const order = currentOrder(protectionOf(link)?.orders ?? []);
+    const protectedPaid = order?.state === "held" || order?.state === "accepted" || order?.state === "released";
     if ((isSettled || protectedPaid) && !postedPaidRef.current) {
       postedPaidRef.current = true;
       postToParent({
         type: "quay:paid",
         linkId: link.id,
         link: link as unknown as Record<string, unknown>,
-        ...(primaryOrder ? { protection: { orderId: primaryOrder.orderId, state: primaryOrder.state } } : {}),
+        ...(order
+          ? { protection: { orderId: order.orderId, state: order.state, acceptDeadline: order.acceptDeadline } }
+          : {}),
       });
     }
   }, [embed, isSettled, link]);
@@ -222,7 +224,7 @@ export default function CheckoutClient({
           error: "cancelled",
         });
       }
-    } else if (link.status === "expired" || expiredByClock) {
+    } else if ((link.status === "expired" || expiredByClock) && !orderOpen) {
       if (postedErrorRef.current !== "expired") {
         postedErrorRef.current = "expired";
         postToParent({
@@ -244,7 +246,7 @@ export default function CheckoutClient({
       // Reset if connection restored on manual retry
       postedErrorRef.current = null;
     }
-  }, [embed, isSettled, link.id, link.status, expiredByClock, connectionLost]);
+  }, [embed, isSettled, link.id, link.status, expiredByClock, orderOpen, connectionLost]);
 
   // Close action for embed mode
   const handleClose = useCallback(() => {
