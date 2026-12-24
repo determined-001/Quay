@@ -6,6 +6,9 @@
  *   stellar keys generate quay-deployer --network testnet --fund
  *   node scripts/deploy-protect.mjs --network testnet --source quay-deployer
  *
+ * `--wasm <file>` deploys that file instead of building one. Use the `quay-protect-wasm` artifact of
+ * the Contracts workflow: it is built with the pinned Rust, so anyone can compare its hash.
+ *
  * `--source` is a stellar-cli identity NAME, never a secret. The deployer has no
  * power over the contract once it is deployed: there is no admin and no upgrade.
  */
@@ -71,7 +74,7 @@ export function parseArgs(argv) {
   if (!Object.hasOwn(CONTRACTS, contract)) {
     throw new Error(`--contract must be one of: ${Object.keys(CONTRACTS).join(", ")}`);
   }
-  return { network, source, contract };
+  return { network, source, contract, wasm: value("--wasm") };
 }
 
 /** The constructor takes separate settings in the first contract, and one struct in v2. */
@@ -127,13 +130,13 @@ function stellar(args, options = {}) {
 }
 
 function main() {
-  const { network, source, contract } = parseArgs(process.argv.slice(2));
+  const { network, source, contract, wasm: built } = parseArgs(process.argv.slice(2));
   const { networks, record: suffix, proof } = CONTRACTS[contract];
   const { usdcIssuer, config } = networks[network];
   const contracts = path.join(root, "contracts");
-  execFileSync("stellar", ["contract", "build"], { cwd: contracts, stdio: "inherit" });
+  if (!built) execFileSync("stellar", ["contract", "build"], { cwd: contracts, stdio: "inherit" });
   const target = process.env.CARGO_TARGET_DIR ?? path.join(contracts, "target");
-  const wasm = path.join(target, "wasm32v1-none/release", `${contract.replaceAll("-", "_")}.wasm`);
+  const wasm = built ?? path.join(target, "wasm32v1-none/release", `${contract.replaceAll("-", "_")}.wasm`);
   const wasmHash = stellar(["contract", "info", "hash", "--wasm", wasm]);
 
   const asset = `USDC:${usdcIssuer}`;

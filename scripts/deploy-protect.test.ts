@@ -18,6 +18,7 @@ describe("deploy-protect", () => {
       source: "quay-deployer",
       contract: "quay-protect",
     });
+    expect(parseArgs(["--network", "testnet", "--source", "x", "--wasm", "a.wasm"]).wasm).toBe("a.wasm");
     expect(() => parseArgs(["--network", "testnet", "--source", "x", "--contract", "other"])).toThrow(/--contract/);
     expect(() => parseArgs(["--network", "testnet", "--source", `S${"A".repeat(55)}`])).toThrow(/identity name/);
     expect(() => parseArgs(["--network", "mainnet", "--source", "x"])).toThrow(/--network/);
