@@ -1603,14 +1603,31 @@ that font does not cover may not be drawn. The route takes the strict rate limit
 Public, any origin, and only when `PROTECTED_PAYMENTS_ENABLED` is on. Counts of
 the seller's protected orders on the configured contract, each backed by
 transactions: `counts` (`paid`, `accepted`, `refunded`, `reclaimed`,
-`released`), `firstSeenAt`, `lastSeenAt`, the latest 10 per kind under `recent`,
-`audited: false`, and `method`, which says what is counted. A bad address is
+`released`, and `confirmedByBuyer`, the part of `released` where the buyer
+confirmed), `firstSeenAt`, `lastSeenAt`, `transactionsPublic`, the latest 10 per
+kind under `recent`, `audited: false`, and `method`, which says what is counted. A bad address is
 `400 invalid_address`; an unknown seller gets zeros.
 
+`transactionsPublic` is `false` until the seller chooses to list their
+transactions. Until then every list under `recent` is empty and the two dates carry
+no time of day.
+
 `GET /sellers/:address/record/:kind?before=<eventId>&limit=50` pages through
-every transaction behind one count, newest first (`limit` at most 100).
+every transaction behind one count, newest first (`limit` at most 100). It is
+`403 transactions_private` while `transactionsPublic` is `false`.
 
 Per-IP rate limit in its own bucket; responses are cacheable for 15 seconds.
+
+## `GET /seller/settings`, `PUT /seller/settings`
+
+The signed-in seller's own choices. Session only: an API key gets `403 forbidden`.
+
+```json
+{ "showTransactions": false }
+```
+
+`showTransactions` decides whether the public seller record lists each transaction.
+`PUT` takes the same body and returns it; anything else is `400 invalid_body`.
 
 ## Protected-order webhooks
 
