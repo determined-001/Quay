@@ -1,0 +1,40 @@
+{
+  "network": "testnet",
+  "contractId": "CBMZG2X4VOYVOHJOI4TZTLYINPV675L5FVLNL74JHVKJ3TJJ3HSUBCVN",
+  "wasmHash": "5e5e966c0bbac0c2d7a58817a9287755c166b5a1771742d4909cd05fef036012",
+  "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+  "config": {
+    "messenger": "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
+    "domains": [
+      0,
+      1,
+      2,
+      3,
+      6,
+      7,
+      26
+    ],
+    "max_amount": "10000000000",
+    "min_accept_secs": 60,
+    "max_accept_secs": 604800,
+    "min_release_secs": 60,
+    "max_release_secs": 1209600,
+    "referee_secs": 604800
+  },
+  "gitCommit": "f4d3ecace972549b8162c8a45793f11673c7029e",
+  "deployedAt": "2026-12-24T22:13:53.676Z",
+  "proof": {
+    "deployTx": "cb30f404c9178c0c59dae6ca37a1886687837b45468aed33f341c5b5f1a2c8a0",
+    "register": "76173fc3ba893d610c849c6038efc4cb8438f2d6d48568c74d820ebb2987ae5c",
+    "arrive": null,
+    "pay": "68f40319525fcd728cd827d688f898030dc6faa23ea8f03d11d0df6824668fa9",
+    "accept": "c0860d074eead0bd400dcfa7b581e455e276e4dbd70f734154142e088c2b10db",
+    "refund": "7ed7184db26ea6cb6e6b075351050f0e690e3ab90135b8f583d9db28b38c48d5",
+    "reclaim": "fd785170f4a8bf50cadf4d4dff36ac8c8350a3ba2899cc3e0251c224aab5bbcb",
+    "confirm": "fc2c0b5d3c2ae87f590851784109e8e45549aa78a633790adf90461fb3aa0391",
+    "release": "b3930d1fcd6639b55dc274f168545af8256daf38bfbf69a117bd7bcb269b6d86",
+    "dispute": "f35b82b3bcbe3f48b1c07bb3719ea576ad86361312e96bb64db9e6ec2893554e",
+    "resolve": "1d78562efde8ecf9fa311dc5bbc6054ad40813e5e609be4051385d850c5b733b"
+  },
+  "previous": []
+}

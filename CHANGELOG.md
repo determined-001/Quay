@@ -104,6 +104,10 @@ docs:check-env-docs` keeps it in step with the code.
 
 ### Added
 
+- **`quay-protect-v2`, a contract for buyers on another chain** (testnet only, not
+  audited, not used by the site yet). Refunds go back to the buyer's own chain
+  through Circle, and an optional referee can split a disputed order between its
+  buyer and its seller. See [its README](contracts/quay-protect-v2/README.md).
 - **Protected payments, end to end in the browser** (off unless
   `PROTECTED_PAYMENTS_ENABLED` and `NEXT_PUBLIC_PROTECTED_PAYMENTS_ENABLED` are
   on). A buyer pays a protected link from their wallet, follows the order on the

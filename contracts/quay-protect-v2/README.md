@@ -61,6 +61,22 @@ A dispute never gets the seller paid sooner: the referee's time never ends befor
 - **Someone can take an order id first** by paying a tiny order under it. The buyer's money then comes straight back, and a new link is needed.
 - As in `quay-protect`, a Stellar account without a USDC trustline can't be paid until it adds one.
 
+## Proof on testnet
+
+Deployed at `CBMZG2X4VOYVOHJOI4TZTLYINPV675L5FVLNL74JHVKJ3TJJ3HSUBCVN`, recorded in [`deployments/testnet-v2.json`](../../deployments/testnet-v2.json). The buyer in these orders has an address on Arc testnet and signs as an EVM wallet does.
+
+| What happened | Transaction |
+| --- | --- |
+| Ignored order goes back to Arc | [`fd785170`](https://stellar.expert/explorer/testnet/tx/fd785170f4a8bf50cadf4d4dff36ac8c8350a3ba2899cc3e0251c224aab5bbcb) |
+| Seller refunds part, to Arc | [`7ed7184d`](https://stellar.expert/explorer/testnet/tx/7ed7184db26ea6cb6e6b075351050f0e690e3ab90135b8f583d9db28b38c48d5) |
+| Rest of that order is released | [`b3930d1f`](https://stellar.expert/explorer/testnet/tx/b3930d1fcd6639b55dc274f168545af8256daf38bfbf69a117bd7bcb269b6d86) |
+| Buyer confirms with an EVM signature | [`fc2c0b5d`](https://stellar.expert/explorer/testnet/tx/fc2c0b5d3c2ae87f590851784109e8e45549aa78a633790adf90461fb3aa0391) |
+| Buyer disputes with an EVM signature | [`f35b82b3`](https://stellar.expert/explorer/testnet/tx/f35b82b3bcbe3f48b1c07bb3719ea576ad86361312e96bb64db9e6ec2893554e) |
+| Referee splits it: 2 USDC to Arc, 1 to the seller | [`1d78562e`](https://stellar.expert/explorer/testnet/tx/1d78562efde8ecf9fa311dc5bbc6054ad40813e5e609be4051385d850c5b733b) |
+| Terms registered for a payment from another chain | [`76173fc3`](https://stellar.expert/explorer/testnet/tx/76173fc3ba893d610c849c6038efc4cb8438f2d6d48568c74d820ebb2987ae5c) |
+
+Circle attested the three transfers to Arc for the right address and amount. **Not shown yet:** a payment arriving from Arc, and the last step of a refund on Arc. The money in these orders was paid on Stellar.
+
 ## Build and test
 
 ```bash

@@ -444,6 +444,8 @@ see the `build` script in `apps/api/package.json`) and runs as the non-root
 
 Deployed on testnet, recorded in [`deployments/testnet.json`](deployments/testnet.json). The contract is not audited.
 
+A second contract, [`quay-protect-v2`](contracts/quay-protect-v2/README.md), is on testnet too, and Quay's site doesn't use it yet. It is for buyers on another chain: refunds go back there through Circle, and an optional referee can split a disputed order.
+
 - **Contract ID:** [`CCJ7XUJWIJT6EV4OI67PFJKDIENBJB4WN3QVEHIHKRZQTWWOFACORFYF`](https://stellar.expert/explorer/testnet/contract/CCJ7XUJWIJT6EV4OI67PFJKDIENBJB4WN3QVEHIHKRZQTWWOFACORFYF)
 - **Wasm hash:** `c914d96908976c8bd7876a11ce31fd0da71a061675fc7df6c679409a72e87759`
 
