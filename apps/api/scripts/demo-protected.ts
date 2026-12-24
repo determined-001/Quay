@@ -101,13 +101,17 @@ async function waitForUsdcBalance(server: Horizon.Server, pubKey: string): Promi
 async function main(): Promise<void> {
   checkStellarCli();
 
-  // 3. Load contract ID from deployments/testnet.json (9.23).
+  // 3. Load contract ID from deployments/testnet.json (9.23), deploying if needed.
   if (FRESH || !existsSync(DEPLOYMENT_FILE)) {
-    console.error(
-      "[demo:protected] deployments/testnet.json is missing or --fresh was passed. " +
-        "Deploy the contract via the 9.23 script first once #645 merges.",
-    );
-    process.exit(1);
+    const deployScript = resolve(process.cwd(), "scripts/deploy-protect.mjs");
+    if (!existsSync(deployScript)) {
+      console.error(
+        "[demo:protected] deployments/testnet.json is missing and scripts/deploy-protect.mjs was not found.",
+      );
+      process.exit(1);
+    }
+    console.log("[demo:protected] Deploying protect contract to testnet...");
+    execFileSync(process.execPath, [deployScript], { stdio: "inherit" });
   }
   const deployment = JSON.parse(readFileSync(DEPLOYMENT_FILE, "utf8")) as { contractId?: string };
   const contractId = deployment.contractId;
@@ -189,9 +193,81 @@ async function main(): Promise<void> {
   console.log(`Buyer secret : ${buyer.secret()}  (import into a testnet wallet)`);
 
   if (PAY) {
-    console.log(
-      "\n[demo:protected] --pay flow waits on 4.76 (prepare pay), 4.77 (submit relay), and 4.78 (prepare accept).",
-    );
+    console.log("\n[demo:protected] --pay: preparing buyer payment...");
+    const prepPayRes = await fetch(`${API_URL}/links/${link.id}/protected/pay`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ buyer: buyer.publicKey() }),
+    });
+    if (!prepPayRes.ok) {
+      throw new Error(`POST /links/${link.id}/protected/pay failed: HTTP ${prepPayRes.status} ${await prepPayRes.text()}`);
+    }
+    const prepPay = (await prepPayRes.json()) as {
+      preparedId: string;
+      xdr: string;
+      networkPassphrase: string;
+    };
+    const payTx = TransactionBuilder.fromXDR(prepPay.xdr, prepPay.networkPassphrase);
+    payTx.sign(buyer);
+    const submitPayRes = await fetch(`${API_URL}/links/${link.id}/protected/submit`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ preparedId: prepPay.preparedId, signedXdr: payTx.toXDR() }),
+    });
+    if (!submitPayRes.ok) {
+      throw new Error(`POST /links/${link.id}/protected/submit (pay) failed: HTTP ${submitPayRes.status} ${await submitPayRes.text()}`);
+    }
+    console.log("[demo:protected] Buyer payment submitted. Waiting for held order...");
+
+    let orderId: string | undefined;
+    const pollUntil = Date.now() + 60_000;
+    while (Date.now() < pollUntil) {
+      const linkRes = await fetch(`${API_URL}/links/${link.id}`);
+      if (linkRes.ok) {
+        const body = (await linkRes.json()) as {
+          link?: { protection?: { orders?: Array<{ orderId: string; state: string }> } | null };
+        };
+        const held = body.link?.protection?.orders?.find((o) => o.state === "held");
+        if (held) {
+          orderId = held.orderId;
+          break;
+        }
+      }
+      await new Promise((r) => setTimeout(r, 2_000));
+    }
+    if (!orderId) {
+      throw new Error("Timed out waiting for protected order to appear in held state.");
+    }
+
+    console.log(`[demo:protected] Order ${orderId} is held. Preparing seller accept...`);
+    const prepAcceptRes = await fetch(`${API_URL}/links/${link.id}/protected/accept`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+        "idempotency-key": `demo-accept-${orderId}`,
+      },
+      body: JSON.stringify({ orderId }),
+    });
+    if (!prepAcceptRes.ok) {
+      throw new Error(`POST /links/${link.id}/protected/accept failed: HTTP ${prepAcceptRes.status} ${await prepAcceptRes.text()}`);
+    }
+    const prepAccept = (await prepAcceptRes.json()) as {
+      preparedId: string;
+      xdr: string;
+      networkPassphrase: string;
+    };
+    const acceptTx = TransactionBuilder.fromXDR(prepAccept.xdr, prepAccept.networkPassphrase);
+    acceptTx.sign(seller);
+    const submitAcceptRes = await fetch(`${API_URL}/links/${link.id}/protected/submit`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ preparedId: prepAccept.preparedId, signedXdr: acceptTx.toXDR() }),
+    });
+    if (!submitAcceptRes.ok) {
+      throw new Error(`POST /links/${link.id}/protected/submit (accept) failed: HTTP ${submitAcceptRes.status} ${await submitAcceptRes.text()}`);
+    }
+    console.log(`[demo:protected] Seller accept submitted for order ${orderId}.`);
   }
 }
 
