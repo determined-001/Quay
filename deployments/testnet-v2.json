@@ -1,7 +1,7 @@
 {
   "network": "testnet",
-  "contractId": "CBMZG2X4VOYVOHJOI4TZTLYINPV675L5FVLNL74JHVKJ3TJJ3HSUBCVN",
-  "wasmHash": "5e5e966c0bbac0c2d7a58817a9287755c166b5a1771742d4909cd05fef036012",
+  "contractId": "CAZYU2RWUUJ24US3JKYB2WUHL7YVMAAFKJVEBINQ7A2X3QSFHPXLUO4F",
+  "wasmHash": "1f6f85c1cbcd5370bd4ccc0c4c1e078e1f4b5c863f658e28d9a5b0e34df67f63",
   "token": "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
   "config": {
     "messenger": "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
@@ -21,20 +21,20 @@
     "max_release_secs": 1209600,
     "referee_secs": 604800
   },
-  "gitCommit": "f4d3ecace972549b8162c8a45793f11673c7029e",
-  "deployedAt": "2026-12-24T22:13:53.676Z",
+  "gitCommit": "87bf6ffdfe8a4041df0ed3891b13d1374aa5f201",
+  "deployedAt": "2026-12-24T22:34:18.142Z",
   "proof": {
-    "deployTx": "cb30f404c9178c0c59dae6ca37a1886687837b45468aed33f341c5b5f1a2c8a0",
-    "register": "76173fc3ba893d610c849c6038efc4cb8438f2d6d48568c74d820ebb2987ae5c",
+    "deployTx": "b80f461b5106d47fd85acf263e72702468444f4448a91f4e5b2efe4c70b69a96",
+    "register": "1ff84a7e53bcc7ae089bb12a30d249607f0c3d08b9aad740efdb52fe831a13b8",
     "arrive": null,
-    "pay": "68f40319525fcd728cd827d688f898030dc6faa23ea8f03d11d0df6824668fa9",
-    "accept": "c0860d074eead0bd400dcfa7b581e455e276e4dbd70f734154142e088c2b10db",
-    "refund": "7ed7184db26ea6cb6e6b075351050f0e690e3ab90135b8f583d9db28b38c48d5",
-    "reclaim": "fd785170f4a8bf50cadf4d4dff36ac8c8350a3ba2899cc3e0251c224aab5bbcb",
-    "confirm": "fc2c0b5d3c2ae87f590851784109e8e45549aa78a633790adf90461fb3aa0391",
-    "release": "b3930d1fcd6639b55dc274f168545af8256daf38bfbf69a117bd7bcb269b6d86",
-    "dispute": "f35b82b3bcbe3f48b1c07bb3719ea576ad86361312e96bb64db9e6ec2893554e",
-    "resolve": "1d78562efde8ecf9fa311dc5bbc6054ad40813e5e609be4051385d850c5b733b"
+    "pay": "cfa523b0f2366bdbea89f1b563e10aaff8858e2ac46244dbd95bd01c725e8235",
+    "accept": "2dcc3b53e2eaec25a43d47edf1130e5b15ddf18c0f7fcfed7c9ec804e94195bb",
+    "refund": "5e6bbb848cac1352ec227d09b6cb36b956c846f8f176c7b02cc61a97898d39f2",
+    "reclaim": "b248e72f264e568fe9eadad66231618b52b22cf6b3b48507f6af0c3962c97193",
+    "confirm": "13eca0c919f12fabcf4d218d8558056be47209f49840cea86ccd98ad533ec7cb",
+    "release": "237c0a9dcf071a3be51fb5030d58050fc1b7656d356fa650507c697222ba5c7a",
+    "dispute": "e9caa09637bdab8fa812425b9897eaeb72d3ce59a0d2ad5eca2ca10ed6162679",
+    "resolve": "26e95a87ec58211d726e1dc1db84bca23b7ac940f3b3fe27916986cde29e4352"
   },
   "previous": []
 }

@@ -63,17 +63,17 @@ A dispute never gets the seller paid sooner: the referee's time never ends befor
 
 ## Proof on testnet
 
-Deployed at `CBMZG2X4VOYVOHJOI4TZTLYINPV675L5FVLNL74JHVKJ3TJJ3HSUBCVN`, recorded in [`deployments/testnet-v2.json`](../../deployments/testnet-v2.json). The buyer in these orders has an address on Arc testnet and signs as an EVM wallet does.
+Deployed at `CAZYU2RWUUJ24US3JKYB2WUHL7YVMAAFKJVEBINQ7A2X3QSFHPXLUO4F`, recorded in [`deployments/testnet-v2.json`](../../deployments/testnet-v2.json). It is the file our Contracts workflow built with the pinned Rust, SHA-256 `1f6f85c1cbcd5370bd4ccc0c4c1e078e1f4b5c863f658e28d9a5b0e34df67f63`, so its hash can be compared with a build of this code. The buyer in these orders has an address on Arc testnet and signs as an EVM wallet does.
 
 | What happened | Transaction |
 | --- | --- |
-| Ignored order goes back to Arc | [`fd785170`](https://stellar.expert/explorer/testnet/tx/fd785170f4a8bf50cadf4d4dff36ac8c8350a3ba2899cc3e0251c224aab5bbcb) |
-| Seller refunds part, to Arc | [`7ed7184d`](https://stellar.expert/explorer/testnet/tx/7ed7184db26ea6cb6e6b075351050f0e690e3ab90135b8f583d9db28b38c48d5) |
-| Rest of that order is released | [`b3930d1f`](https://stellar.expert/explorer/testnet/tx/b3930d1fcd6639b55dc274f168545af8256daf38bfbf69a117bd7bcb269b6d86) |
-| Buyer confirms with an EVM signature | [`fc2c0b5d`](https://stellar.expert/explorer/testnet/tx/fc2c0b5d3c2ae87f590851784109e8e45549aa78a633790adf90461fb3aa0391) |
-| Buyer disputes with an EVM signature | [`f35b82b3`](https://stellar.expert/explorer/testnet/tx/f35b82b3bcbe3f48b1c07bb3719ea576ad86361312e96bb64db9e6ec2893554e) |
-| Referee splits it: 2 USDC to Arc, 1 to the seller | [`1d78562e`](https://stellar.expert/explorer/testnet/tx/1d78562efde8ecf9fa311dc5bbc6054ad40813e5e609be4051385d850c5b733b) |
-| Terms registered for a payment from another chain | [`76173fc3`](https://stellar.expert/explorer/testnet/tx/76173fc3ba893d610c849c6038efc4cb8438f2d6d48568c74d820ebb2987ae5c) |
+| Ignored order goes back to Arc | [`b248e72f`](https://stellar.expert/explorer/testnet/tx/b248e72f264e568fe9eadad66231618b52b22cf6b3b48507f6af0c3962c97193) |
+| Seller refunds part, to Arc | [`5e6bbb84`](https://stellar.expert/explorer/testnet/tx/5e6bbb848cac1352ec227d09b6cb36b956c846f8f176c7b02cc61a97898d39f2) |
+| Rest of that order is released | [`237c0a9d`](https://stellar.expert/explorer/testnet/tx/237c0a9dcf071a3be51fb5030d58050fc1b7656d356fa650507c697222ba5c7a) |
+| Buyer confirms with an EVM signature | [`13eca0c9`](https://stellar.expert/explorer/testnet/tx/13eca0c919f12fabcf4d218d8558056be47209f49840cea86ccd98ad533ec7cb) |
+| Buyer disputes with an EVM signature | [`e9caa096`](https://stellar.expert/explorer/testnet/tx/e9caa09637bdab8fa812425b9897eaeb72d3ce59a0d2ad5eca2ca10ed6162679) |
+| Referee splits it: 2 USDC to Arc, 1 to the seller | [`26e95a87`](https://stellar.expert/explorer/testnet/tx/26e95a87ec58211d726e1dc1db84bca23b7ac940f3b3fe27916986cde29e4352) |
+| Terms registered for a payment from another chain | [`1ff84a7e`](https://stellar.expert/explorer/testnet/tx/1ff84a7e53bcc7ae089bb12a30d249607f0c3d08b9aad740efdb52fe831a13b8) |
 
 Circle attested the three transfers to Arc for the right address and amount. **Not shown yet:** a payment arriving from Arc, and the last step of a refund on Arc. The money in these orders was paid on Stellar.
 
@@ -83,7 +83,7 @@ Circle attested the three transfers to Arc for the right address and amount. **N
 cd contracts
 cargo test -p quay-protect-v2
 stellar contract build
-node ../scripts/deploy-protect.mjs --contract quay-protect-v2 --network testnet --source <identity>
+node ../scripts/deploy-protect.mjs --contract quay-protect-v2 --network testnet --source <identity> --wasm <file built by CI>
 ```
 
 The tests stand in for Circle and for the arrival contract. One runs random sequences of calls and checks after every step that the contract holds exactly what its open orders say.
