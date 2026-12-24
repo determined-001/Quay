@@ -4,6 +4,8 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { api, serverNow, type LinkWithRequest, type PaymentLink } from "../../lib/api";
+import { protectedPaymentsEnabled } from "../../lib/protected-payments";
+import { ProtectionExplainer, type ProtectionExplainerData } from "./ProtectionExplainer";
 import WakingNotice from "./WakingNotice";
 
 const WalletPayButton = dynamic(() => import("./WalletPayButton"), {
@@ -487,6 +489,14 @@ export default function CheckoutClient({
       <div className="qr-wrap">
         <QRCodeSVG value={request.uri} size={embed ? 140 : 180} fgColor="#0b0f14" bgColor="#ffffff" level="M" />
       </div>
+      <ProtectionExplainer
+        protection={
+          (link as unknown as { protection?: ProtectionExplainerData | null }).protection ?? null
+        }
+        enabled={protectedPaymentsEnabled()}
+        payable={!TERMINAL.has(link.status)}
+      />
+
       <p className="muted" style={{ fontSize: 13 }}>
         Scan with a Stellar wallet, or
       </p>
