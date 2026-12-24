@@ -4,6 +4,8 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { api, serverNow, type LinkWithRequest, type PaymentLink } from "../../lib/api";
+import { protectedPaymentsEnabled } from "../../lib/protected-payments";
+import { ProtectedPayButton } from "./ProtectedPayButton";
 import WakingNotice from "./WakingNotice";
 
 const WalletPayButton = dynamic(() => import("./WalletPayButton"), {
@@ -487,26 +489,75 @@ export default function CheckoutClient({
       <div className="qr-wrap">
         <QRCodeSVG value={request.uri} size={embed ? 140 : 180} fgColor="#0b0f14" bgColor="#ffffff" level="M" />
       </div>
-      <p className="muted" style={{ fontSize: 13 }}>
-        Scan with a Stellar wallet, or
-      </p>
+      {(() => {
+        const protection = protectedPaymentsEnabled()
+          ? (
+              link as unknown as {
+                protection?: {
+                  contractId: string;
+                  orders?: Array<{ orderId: string; state: string; amount: string }>;
+                } | null;
+              }
+            ).protection
+          : null;
+        const heldOrder = protection?.orders?.find((o) => o.state === "held");
 
-      {WALLET_PAY_ENABLED && (
-        <WalletPayButton
-          initial={walletPayment}
-          linkAssetOnly={linkAssetOnly}
-          disabled={Boolean(submittedTxHash)}
-          onSubmitted={markSubmitted}
-        />
-      )}
+        if (protection && heldOrder) {
+          return (
+            <div className="card" style={{ marginTop: 12, textAlign: "left" }}>
+              <strong>Payment held</strong>
+              <p className="muted" style={{ fontSize: 13, margin: "6px 0 0" }}>
+                {heldOrder.amount} {link.asset.code} is held in the protect contract until the seller accepts.
+              </p>
+              <a
+                className="btn btn--ghost btn--block"
+                href={`/pay/${encodeURIComponent(link.id)}/reclaim`}
+                style={{ marginTop: 10 }}
+              >
+                Check reclaim status
+              </a>
+            </div>
+          );
+        }
 
-      <a
-        className="btn btn--primary btn--block"
-        href={request.uri}
-        style={{ marginTop: 12 }}
-      >
-        Open in wallet
-      </a>
+        if (protection) {
+          return (
+            <ProtectedPayButton
+              linkId={link.id}
+              contractId={protection.contractId}
+              amount={link.amount}
+              assetCode={link.asset.code}
+              disabled={Boolean(submittedTxHash)}
+              onSubmitted={markSubmitted}
+            />
+          );
+        }
+
+        return (
+          <>
+            <p className="muted" style={{ fontSize: 13 }}>
+              Scan with a Stellar wallet, or
+            </p>
+
+            {WALLET_PAY_ENABLED && (
+              <WalletPayButton
+                initial={walletPayment}
+                linkAssetOnly={linkAssetOnly}
+                disabled={Boolean(submittedTxHash)}
+                onSubmitted={markSubmitted}
+              />
+            )}
+
+            <a
+              className="btn btn--primary btn--block"
+              href={request.uri}
+              style={{ marginTop: 12 }}
+            >
+              Open in wallet
+            </a>
+          </>
+        );
+      })()}
 
       {request.memo && (
         <div className="memo-note">
