@@ -115,6 +115,11 @@ docs:check-env-docs` keeps it in step with the code.
   too (`403 transactions_private` on `/sellers/:address/record/:kind`). Orders the
   buyer confirmed are now counted apart from orders collected when the time ran out
   (`counts.confirmedByBuyer`). New: `GET` and `PUT /seller/settings`.
+- **Receipts for protected payments.** `/r/:reference` now works from the moment the
+  contract holds the money, and shows where every part of it went, with the
+  transaction behind each step. Buyers reach it from the checkout. The page also
+  tells a missing receipt from an API that is down, prints correctly from the dark
+  theme, and shows dates in the reader's time zone.
 - **The embedded checkout reports protected payments.** `quay:paid` now fires when
   the contract holds the money and carries `protection` (order id, state and accept
   deadline). Held is not settled: accept the order before the deadline.
