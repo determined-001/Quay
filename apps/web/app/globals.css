@@ -292,6 +292,9 @@ p { text-wrap: pretty; }
 .pill--ok { color: var(--accent); }
 .pill--fail { color: var(--red); }
 .pill--none { color: var(--muted); }
+.pill--held, .pill--accepted { color: var(--amber); }
+.pill--released { color: var(--accent); }
+.pill--reclaimed { color: var(--muted); }
 
 .muted { color: var(--muted); }
 .linkbtn { background: none; border: none; color: var(--accent); cursor: pointer; font-size: 12px; padding: 0; font-family: var(--sans); }
@@ -460,6 +463,7 @@ p { text-wrap: pretty; }
 .receipt-order + .receipt-order { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--border); }
 .receipt-order__heading { margin: 0 0 6px; font-size: 15px; font-weight: 500; }
 .receipt-standing { margin: 2px 0 12px; font-size: 13.5px; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+.receipt-action { display: grid; gap: 8px; margin: 0 0 16px; }
 .receipt-steps__heading { margin: 20px 0 4px; font-size: 13px; font-weight: 500; }
 .receipt-steps { list-style: none; margin: 0 0 16px; padding: 0; }
 .receipt-steps li { padding: 11px 0; border-bottom: 1px solid var(--hairline); font-size: 14px; line-height: 1.45; }
@@ -497,6 +501,7 @@ p { text-wrap: pretty; }
   html, body { background: #fff !important; color: #000 !important; }
   .receipt-actions, .invoice-actions { display: none !important; }
   .shell--receipt .masthead__right { display: none !important; }
+  .receipt-action { display: none !important; }
   .receipt-steps li { break-inside: avoid; }
   .receipt, .invoice { background: #fff !important; border: 1px solid #ddd !important; box-shadow: none !important; }
   .invoice-footer { display: none !important; }

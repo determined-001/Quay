@@ -69,6 +69,7 @@ export default async function ReceiptPage({ params }: { params: Promise<{ refere
               asset={asset.code}
               heading={orders.length > 1 ? `Payment ${index + 1} of ${orders.length}` : undefined}
               now={now}
+              linkId={receipt.linkId}
             />
           ))
         ) : (

@@ -50,6 +50,8 @@ describe("GET /r/:reference", () => {
     const res = await app.request(`/r/${link.reference}`);
     const body = (await res.json()) as Record<string, unknown>;
 
+    // The link is only there when a protected payment has a next step to offer.
+    expect(body.linkId).toBeNull();
     for (const leak of ["sellerId", "offrampRate", "offrampFeeAmount", "offrampNetTargetAmount"]) {
       expect(body).not.toHaveProperty(leak);
     }
@@ -166,6 +168,7 @@ describe("GET /r/:reference for a protected payment", () => {
     expect(text).not.toContain("GBUYERWALLET");
     const body = JSON.parse(text);
     expect(body.payer).toBeNull();
+    expect(body.linkId).toBe("lnk_held1");
     expect(body.orders).toEqual([
       {
         orderId: "held1",

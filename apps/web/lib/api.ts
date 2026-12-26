@@ -248,6 +248,8 @@ export interface PublicReceipt {
   paidAt?: number | null;
   /** The protected payments made on this link, oldest first. Empty for an ordinary link. */
   orders?: ReceiptOrder[];
+  /** The payment link, on a protected payment only: the buyer confirms or takes the money back there. */
+  linkId?: string | null;
   createdAt: number;
   updatedAt: number;
 }

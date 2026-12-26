@@ -123,7 +123,9 @@ docs:check-env-docs` keeps it in step with the code.
   (`counts.confirmedByBuyer`). New: `GET` and `PUT /seller/settings`.
 - **Receipts for protected payments.** `/r/:reference` now works from the moment the
   contract holds the money, and shows where every part of it went, with the
-  transaction behind each step. Buyers reach it from the checkout. The page also
+  transaction behind each step. Buyers reach it from the checkout, and can pay the
+  seller early or go and take their money back from it ([#706](https://github.com/determined-001/Quay/issues/706)).
+  `GET /r/:reference` gains `linkId`, `null` on an ordinary receipt. The page also
   tells a missing receipt from an API that is down, prints correctly from the dark
   theme, and shows dates in the reader's time zone.
 - **Email alerts for sellers**, off unless `RESEND_API_KEY` and `ALERT_EMAIL_FROM` are

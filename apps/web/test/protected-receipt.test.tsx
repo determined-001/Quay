@@ -1,5 +1,12 @@
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+// The flag is read once, when the module loads.
+vi.hoisted(() => {
+  process.env.NEXT_PUBLIC_PROTECTED_PAYMENTS_ENABLED = "true";
+});
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+
 import ReceiptPage from "../app/r/[reference]/page";
 import { api, CheckoutError, type PublicReceipt, type ReceiptOrder } from "../lib/api";
 
@@ -21,7 +28,7 @@ const order = (o: Partial<ReceiptOrder> = {}): ReceiptOrder => ({
   ...o,
 });
 
-async function page(orders: ReceiptOrder[]): Promise<string> {
+async function page(orders: ReceiptOrder[], Page = ReceiptPage): Promise<string> {
   vi.spyOn(api, "getReceipt").mockResolvedValue({
     reference: "pl_1",
     title: "Leather sandals",
@@ -33,14 +40,23 @@ async function page(orders: ReceiptOrder[]): Promise<string> {
     paidAmount: null,
     paidWith: null,
     orders,
+    linkId: "lnk_1",
     createdAt: AT,
     updatedAt: AT,
   } satisfies PublicReceipt);
-  const html = renderToString(await ReceiptPage({ params: Promise.resolve({ reference: "pl_1" }) }));
+  const html = renderToString(await Page({ params: Promise.resolve({ reference: "pl_1" }) }));
   return html.replace(/<!-- -->/g, "");
 }
 
-afterEach(() => vi.restoreAllMocks());
+const HASH = "1".repeat(64);
+const TAKE_BACK = 'href="/pay/lnk_1/reclaim"';
+const CONFIRM = "I got my order";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+});
 
 describe("receipt for a protected payment", () => {
   it("says the money is held, and until when the seller can accept", async () => {
@@ -78,6 +94,59 @@ describe("receipt for a protected payment", () => {
     ]);
     expect(html).toContain("Time to confirm ran out");
     expect(html).not.toContain("Buyer confirmed");
+  });
+
+  it.each([
+    [{ state: "held" }, "pill--held", "The seller has until"],
+    [{ state: "accepted", releaseAt: Date.now() + HOUR }, "pill--accepted", "The seller accepted. They are paid when"],
+    [{ state: "refunded", held: "0", returned: "5" }, "pill--none", "sent all of it back to the wallet that paid"],
+    [{ state: "reclaimed", held: "0", returned: "5" }, "pill--reclaimed", "All of it went back to the wallet that paid"],
+    [{ state: "released", held: "0", released: "5" }, "pill--released", "This order is complete."],
+  ] satisfies [Partial<ReceiptOrder>, string, string][])("says where a %o order stands", async (o, pill, sentence) => {
+    const html = await page([order(o)]);
+    expect(html).toContain(`class="pill ${pill}"`);
+    expect(html).toContain(sentence);
+  });
+
+  it("never says settled while the contract holds the money", async () => {
+    expect(await page([order()])).not.toMatch(/settled/i);
+    expect(await page([order({ state: "accepted", releaseAt: Date.now() + HOUR })])).not.toMatch(/settled/i);
+  });
+
+  it("offers the money back only once the accept deadline has passed", async () => {
+    vi.useFakeTimers({ now: AT, toFake: ["Date"] });
+    expect(await page([order({ acceptDeadline: AT + 1 })])).not.toContain(TAKE_BACK);
+    expect(await page([order({ acceptDeadline: AT })])).toContain(TAKE_BACK);
+    expect(await page([order({ state: "reclaimed", held: "0", returned: "5", acceptDeadline: AT })])).not.toContain(TAKE_BACK);
+  });
+
+  it("offers to confirm only while the order is accepted", async () => {
+    expect(await page([order({ state: "accepted", releaseAt: Date.now() + HOUR })])).toContain(CONFIRM);
+    for (const state of ["held", "refunded", "reclaimed", "released"] as const) {
+      expect(await page([order({ state })])).not.toContain(CONFIRM);
+    }
+  });
+
+  it("links each step and the contract on the deployment's own network", async () => {
+    expect(await page([order()])).toContain(`https://stellar.expert/explorer/testnet/tx/${HASH}`);
+    vi.stubEnv("NEXT_PUBLIC_STELLAR_NETWORK", "public");
+    const html = await page([order()]);
+    expect(html).toContain(`https://stellar.expert/explorer/public/tx/${HASH}`);
+    expect(html).toContain("https://stellar.expert/explorer/public/contract/CCJ7");
+  });
+
+  it("offers nothing to sign while protected payments are off", async () => {
+    vi.resetModules();
+    vi.stubEnv("NEXT_PUBLIC_PROTECTED_PAYMENTS_ENABLED", "false");
+    const { api: freshApi } = await import("../lib/api");
+    const { default: FreshPage } = await import("../app/r/[reference]/page");
+    for (const o of [order({ acceptDeadline: AT }), order({ state: "accepted", releaseAt: AT })]) {
+      vi.spyOn(freshApi, "getReceipt").mockImplementation((ref) => api.getReceipt(ref));
+      const html = await page([o], FreshPage);
+      expect(html).toContain("Leather sandals");
+      expect(html).not.toContain(TAKE_BACK);
+      expect(html).not.toContain(CONFIRM);
+    }
   });
 
   it("numbers the payments when a link was paid twice", async () => {

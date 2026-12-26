@@ -781,6 +781,7 @@ Any other `active`, `underpaid`, `expired` or `cancelled` link returns
   "paidWith": null,
   "paidAt": 1786094898000,
   "orders": [],
+  "linkId": null,
   "createdAt": 1786094880000,
   "updatedAt": 1786094898582
 }
@@ -794,6 +795,8 @@ contract), `returned` (refunded or taken back), `released` (paid to the seller),
 `acceptDeadline`, `releaseAt`, and `events`: every step with its `kind`, `amount`, `txHash`
 and time `at`. Times are epoch ms. `payer` is `null` on a protected link, so a receipt
 never ties a wallet to a purchase, though each transaction still shows it on the ledger.
+`linkId` is the payment link when `orders` is not empty, so the receipt can offer the buyer
+the next step (confirm, or take the money back), and `null` otherwise.
 
 `paidWith` is the buyer's side of the payment: for each path payment on the
 link, the asset and amount the buyer actually spent to deliver `paidAmount` of

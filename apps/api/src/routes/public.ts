@@ -63,6 +63,8 @@ export function publicRoutes(c: Container): Hono {
       // When the money arrived. `updatedAt` moves again when the seller cashes out.
       paidAt: payments.length ? Math.max(...payments.map((p) => p.createdAt)) : null,
       orders,
+      // Where the buyer acts on a protected order. An ordinary receipt has nothing to act on.
+      linkId: orders.length ? link.id : null,
       createdAt: link.createdAt,
       updatedAt: link.updatedAt,
     });

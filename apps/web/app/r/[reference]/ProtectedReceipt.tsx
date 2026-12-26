@@ -3,6 +3,8 @@ import { LocalTime } from "../../components/LocalTime";
 import type { ReceiptOrder } from "../../../lib/api";
 import { contractUrl, explorerUrl } from "../../../lib/explorer";
 import { formatAmount } from "../../../lib/format-amount";
+import { PROTECTED_PAYMENTS_ENABLED } from "../../components/dashboard/config";
+import { ConfirmFromReceipt } from "./ReceiptOrderAction";
 
 type Step = ReceiptOrder["events"][number];
 
@@ -48,11 +50,11 @@ function Standing({ order, now }: { order: ReceiptOrder; now: number }) {
 }
 
 const PILL: Record<ReceiptOrder["state"], [label: string, className: string]> = {
-  held: ["Held", "pill--underpaid"],
-  accepted: ["Held, accepted", "pill--underpaid"],
+  held: ["Held", "pill--held"],
+  accepted: ["Held, accepted", "pill--accepted"],
   refunded: ["Refunded", "pill--none"],
-  reclaimed: ["Returned to buyer", "pill--none"],
-  released: ["Paid to seller", "pill--paid"],
+  reclaimed: ["Returned to buyer", "pill--reclaimed"],
+  released: ["Paid to seller", "pill--released"],
 };
 
 /** One protected payment: what was paid, where every part of it is, and the proof of each step. */
@@ -61,11 +63,14 @@ export function ProtectedReceipt({
   asset,
   heading,
   now,
+  linkId,
 }: {
   order: ReceiptOrder;
   asset: string;
   heading?: string;
   now: number;
+  /** The payment link, where the buyer acts on the order. Absent on responses from an older API. */
+  linkId?: string | null;
 }) {
   const money = (amount: string) => `${formatAmount(amount)} ${asset}`;
   const [label, className] = PILL[order.state];
@@ -79,6 +84,16 @@ export function ProtectedReceipt({
       <p className="receipt-standing">
         <Standing order={order} now={now} />
       </p>
+      {PROTECTED_PAYMENTS_ENABLED && linkId && order.state === "held" && order.acceptDeadline <= now && (
+        <div className="receipt-action">
+          <a href={`/pay/${encodeURIComponent(linkId)}/reclaim`} className="btn btn--block">
+            Take the money back
+          </a>
+        </div>
+      )}
+      {PROTECTED_PAYMENTS_ENABLED && linkId && order.state === "accepted" && (
+        <ConfirmFromReceipt linkId={linkId} order={order} remaining={money(order.held)} />
+      )}
 
       <div className="receipt-row">
         <span className="receipt-label">Paid</span>
