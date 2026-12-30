@@ -249,10 +249,10 @@
     "mainnet-api": {
       "consecutiveFailures": 0,
       "lastStatus": "up",
-      "lastCheckedAt": "2026-12-30T15:18:25.315Z",
+      "lastCheckedAt": "2026-12-30T21:29:23.730Z",
       "today": {
         "date": "2026-12-30",
-        "up": 3,
+        "up": 4,
         "down": 0
       },
       "history": [
