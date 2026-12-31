@@ -247,12 +247,12 @@
       "lastError": null
     },
     "mainnet-api": {
-      "consecutiveFailures": 1,
-      "lastStatus": "down",
-      "lastCheckedAt": "2026-12-31T08:52:30.701Z",
+      "consecutiveFailures": 0,
+      "lastStatus": "up",
+      "lastCheckedAt": "2026-12-31T16:56:04.032Z",
       "today": {
         "date": "2026-12-31",
-        "up": 1,
+        "up": 2,
         "down": 1
       },
       "history": [
@@ -407,7 +407,7 @@
           "down": 0
         }
       ],
-      "lastError": "https://quay-api-mainnet.onrender.com/health -> HTTP 429"
+      "lastError": null
     },
     "mainnet-protect": {
       "consecutiveFailures": 2,
