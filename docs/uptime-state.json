@@ -247,13 +247,13 @@
       "lastError": null
     },
     "mainnet-api": {
-      "consecutiveFailures": 0,
-      "lastStatus": "up",
-      "lastCheckedAt": "2027-01-02T06:47:38.341Z",
+      "consecutiveFailures": 1,
+      "lastStatus": "down",
+      "lastCheckedAt": "2027-01-02T14:06:51.498Z",
       "today": {
         "date": "2027-01-02",
         "up": 2,
-        "down": 0
+        "down": 1
       },
       "history": [
         {
@@ -417,20 +417,25 @@
           "down": 0
         }
       ],
-      "lastError": null
+      "lastError": "https://quay-api-mainnet.onrender.com/health -> HTTP 429"
     },
     "mainnet-protect": {
-      "consecutiveFailures": 2,
+      "consecutiveFailures": 3,
       "lastStatus": "down",
-      "lastCheckedAt": "2026-12-31T08:52:30.759Z",
+      "lastCheckedAt": "2027-01-02T14:06:51.550Z",
       "today": {
-        "date": "2026-12-31",
+        "date": "2027-01-02",
         "up": 0,
         "down": 1
       },
       "history": [
         {
           "date": "2026-12-27",
+          "up": 0,
+          "down": 1
+        },
+        {
+          "date": "2026-12-31",
           "up": 0,
           "down": 1
         }
